@@ -1,7 +1,7 @@
 # Python side of the reverse-engineering toolbox (same on Linux, Windows, macOS).
 pyghidra-mcp==0.3.0
 mcp[cli]==1.30.0
-die-python==0.5.0
+die-python==0.5.0; sys_platform != "darwin" or platform_machine != "arm64"  # no Apple Silicon wheel; re-tools falls back to diec
 flare-capa==10.0.0
 flare-floss==3.2.0
 yara-python==4.5.4
