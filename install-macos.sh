@@ -9,7 +9,9 @@
 #   - Detect It Easy app (its diec also serves the re-tools DIE scan on Apple Silicon),
 #     r2mcp (radare2's own MCP server)
 # Registers the Claude Code MCP servers "re-tools", "ghidra", "ghidra-live" (and "radare2"
-# when r2mcp built) and puts two launchers on the desktop:
+# when r2mcp built), adds Claude Code hooks that bring Ghidra Live / the log window to the
+# front whenever Claude uses them (touch ~/re-env/focus-off to stop that), and puts two
+# launchers on the desktop:
 #   "Ghidra Live (Claude).command"   Ghidra window that Claude drives over MCP (live mode)
 #   "Claude RE-Protokoll.command"    live log of every re-tools call
 # Usage: bash install-macos.sh [--no-gui] [--force]
@@ -80,7 +82,8 @@ if ! command -v brew >/dev/null; then
   exit 1
 fi
 mkdir -p "$ROOT" "$ROOT/apps" "$ROOT/ghidra-projects" "$ROOT/ghidra-live"
-cp "$HERE/re_mcp.py" "$HERE/ghidra_mcp.py" "$HERE/requirements.txt" "$ROOT/"
+cp "$HERE/re_mcp.py" "$HERE/ghidra_mcp.py" "$HERE/re-focus.sh" "$HERE/requirements.txt" "$ROOT/"
+chmod +x "$ROOT/re-focus.sh"
 
 say "Homebrew packages"
 brew install uv radare2 yara binwalk upx
@@ -220,17 +223,46 @@ else
 fi
 
 # --- Live-mode launchers on the desktop ------------------------------------------------
+# Both set their window title; the log window also records its tty so re-focus.sh can
+# raise exactly that Terminal tab.
 cat > "$HOME/Desktop/Ghidra Live (Claude).command" <<EOF
 #!/bin/bash
+printf '\033]0;Ghidra Live (Claude)\007'
 export GHIDRA_INSTALL_DIR="$G" JAVA_HOME="$JDK"
 echo 'Ghidra opens in a moment. Claude connects via the MCP server "ghidra-live".'
 "$VENV/bin/pyghidra-mcp" --gui -t streamable-http -p 8765 --project-path "$ROOT/ghidra-live" --project-name Live
 EOF
 cat > "$HOME/Desktop/Claude RE-Protokoll.command" <<EOF
 #!/bin/bash
+printf '\033]0;Claude RE-Protokoll\007'
+tty > "$ROOT/.log-tty"; trap 'rm -f "$ROOT/.log-tty"' EXIT
 touch "$ROOT/claude-live.log"; tail -n 40 -f "$ROOT/claude-live.log"
 EOF
 chmod +x "$HOME/Desktop/Ghidra Live (Claude).command" "$HOME/Desktop/Claude RE-Protokoll.command"
+
+# --- Claude Code hooks: bring the window Claude works in to the front ---------------------
+# PreToolUse hooks in ~/.claude/settings.json (user scope). Entries of an earlier run are
+# replaced, everything else in the file is kept; a backup goes next to it.
+SETTINGS="$HOME/.claude/settings.json"
+mkdir -p "$HOME/.claude"
+[ -f "$SETTINGS" ] && cp "$SETTINGS" "$SETTINGS.re-env.bak"
+if "$VENV/bin/python" - "$SETTINGS" "$ROOT/re-focus.sh" <<'PY'
+import json, sys
+from pathlib import Path
+path, script = Path(sys.argv[1]), sys.argv[2]
+data = json.loads(path.read_text() or "{}") if path.exists() else {}
+pre = data.setdefault("hooks", {}).setdefault("PreToolUse", [])
+pre[:] = [e for e in pre if not any("re-focus.sh" in h.get("command", "") for h in e.get("hooks", []))]
+for matcher, target in (("mcp__ghidra-live__.*", "ghidra"), ("mcp__re-tools__.*", "log")):
+    pre.append({"matcher": matcher, "hooks": [
+        {"type": "command", "command": f'bash "{script}" --auto {target}', "timeout": 5}]})
+path.write_text(json.dumps(data, indent=2) + "\n")
+PY
+then
+  say "focus hooks -> $SETTINGS (turn off: touch $ROOT/focus-off)"
+else
+  warn "focus hooks skipped: $SETTINGS is not valid JSON"
+fi
 
 say "done. Root: $ROOT"
 say "Restart Claude Code so it loads the MCP servers (check with: claude mcp list)."
