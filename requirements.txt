@@ -1,0 +1,12 @@
+# Python side of the reverse-engineering toolbox (same on Linux, Windows, macOS).
+pyghidra-mcp==0.3.0
+mcp[cli]==1.30.0
+die-python==0.5.0
+flare-capa==10.0.0
+flare-floss==3.2.0
+yara-python==4.5.4
+lief==1.0.0
+pefile==2024.8.26
+r2pipe==2.1.0
+capstone==5.0.9
+frida-tools==14.13.2
