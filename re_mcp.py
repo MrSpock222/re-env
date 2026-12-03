@@ -156,21 +156,63 @@ def file_info(path: str) -> str:
     return _clip(json.dumps(out, indent=1, default=str))
 
 
+def _diec() -> Path | None:
+    """The diec console tool of a Detect It Easy app/portable install. Used when the
+    die-python engine is missing (it has no Apple Silicon build)."""
+    cands = [os.environ.get("DIEC"), shutil.which("diec"),
+             HOME_DIR / "apps" / "die.app" / "Contents" / "MacOS" / "diec",
+             *sorted((HOME_DIR / "apps").glob("*.app/Contents/MacOS/diec")),
+             HOME_DIR / "die" / "diec.exe", HOME_DIR / "die" / "diec",
+             Path("/Applications/die.app/Contents/MacOS/diec")]
+    for c in cands:
+        if c and Path(c).is_file() and os.access(c, os.X_OK):
+            return Path(c)
+    return None
+
+
+def _die_lines(doc: dict) -> str:
+    lines = []
+    for d in doc.get("detects", []):
+        lines.append(f"[{d.get('filetype')}]")
+        lines += [f"  {v.get('string')}" for v in d.get("values", [])]
+    return "\n".join(lines) or "no detections"
+
+
 @mcp.tool()
 @logged
 def detect_it_easy(path: str, deep: bool = True) -> str:
     """Detect It Easy: compiler, linker, packer, protector and installer signatures."""
-    import die
+    target = str(_file(path))
+    try:
+        import die
+    except ImportError:
+        die = None
+    if die is not None:
+        flags = die.ScanFlags.RESULT_AS_JSON
+        if deep:
+            flags |= die.ScanFlags.DEEP_SCAN | die.ScanFlags.HEURISTIC_SCAN
+        res = die.scan_file(target, flags, str(die.database_path))
+        return _die_lines(json.loads(res or "{}"))
 
-    flags = die.ScanFlags.RESULT_AS_JSON
-    if deep:
-        flags |= die.ScanFlags.DEEP_SCAN | die.ScanFlags.HEURISTIC_SCAN
-    res = die.scan_file(str(_file(path)), flags, str(die.database_path))
-    lines = []
-    for d in json.loads(res or "{}").get("detects", []):
-        lines.append(f"[{d.get('filetype')}]")
-        lines += [f"  {v.get('string')}" for v in d.get("values", [])]
-    return "\n".join(lines) or "no detections"
+    exe = _diec()
+    if exe is None:
+        return ("Detect It Easy is not available: the die-python module is missing "
+                "(no Apple Silicon build) and no diec was found. Install the Detect It "
+                "Easy app to ~/re-env/apps/die.app or set DIEC to the diec binary.")
+    cmd = [str(exe), "-j"] + (["-d", "-u"] if deep else [])
+    # Point diec at the signature database next to it (app bundle or portable zip).
+    for db in (exe.parent.parent / "Resources" / "db", exe.parent / "db"):
+        if db.is_dir():
+            cmd += ["-D", str(db)]
+            break
+    r = _run(cmd + [target], 300)
+    out = r.stdout.strip()
+    try:
+        return _die_lines(json.loads(out[out.index("{"):]))
+    except ValueError:  # no JSON (old diec): hand back the plain output
+        if r.returncode != 0 and not out:
+            return f"diec failed ({r.returncode}): {r.stderr[-2000:]}"
+        return _clip(out or "no detections")
 
 
 def _capa_rules() -> Path | None:
@@ -356,7 +398,9 @@ def radare2(path: str, commands: list[str], analyze: bool = True) -> str:
 
     if not shutil.which("radare2") and not shutil.which("r2"):
         return "radare2 is not installed"
-    r2 = r2pipe.open(str(_file(path)), flags=["-2"])  # read-only unless -w
+    # A list keeps the path in one piece: r2pipe splits a plain string at spaces
+    # (it treats the rest as program arguments), so "test reverse/a.exe" failed.
+    r2 = r2pipe.open([str(_file(path))], flags=["-2"])  # read-only unless -w
     try:
         r2.cmd("e cfg.sandbox=true")  # after open: blocks shell, network and file writes
         if analyze:
@@ -412,6 +456,7 @@ def where_is_everything() -> str:
         "capa_rules": str(_capa_rules()),
         "capa_sigs": str(_capa_sigs()),
         "ghidra": os.environ.get("GHIDRA_INSTALL_DIR"),
+        "diec": str(_diec()),
         "radare2": shutil.which("radare2") or shutil.which("r2"),
         "binwalk": shutil.which("binwalk"),
         "python": sys.executable,

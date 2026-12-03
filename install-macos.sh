@@ -1,11 +1,13 @@
 #!/bin/bash
 # Reverse-engineering toolbox for Claude Code on macOS (Apple Silicon or Intel).
 # Installs into ~/re-env (idempotent, no sudo):
-#   - Homebrew packages: uv, radare2, yara, binwalk, upx (+ ImHex app unless --no-gui)
+#   - Homebrew packages: uv, radare2, yara, binwalk, upx
+#   - ImHex app (GitHub release DMG, unless --no-gui)
 #   - Microsoft OpenJDK 25 (or an installed JDK 25), Ghidra 12.2 (official zip, SHA-256
 #     checked, decompiler built for this Mac), pyghidra-mcp
-#   - Python venv: Detect It Easy, capa (+ rules), FLOSS, YARA, LIEF, r2pipe, Frida
-#   - Detect It Easy app, r2mcp (radare2's own MCP server)
+#   - Python venv: capa (+ rules), FLOSS, YARA, LIEF, r2pipe, Frida (+ die-python on Intel)
+#   - Detect It Easy app (its diec also serves the re-tools DIE scan on Apple Silicon),
+#     r2mcp (radare2's own MCP server)
 # Registers the Claude Code MCP servers "re-tools", "ghidra", "ghidra-live" (and "radare2"
 # when r2mcp built) and puts two launchers on the desktop:
 #   "Ghidra Live (Claude).command"   Ghidra window that Claude drives over MCP (live mode)
@@ -23,6 +25,9 @@ for a in "$@"; do
   case "$a" in --no-gui) GUI=0 ;; --force) FORCE=1 ;; *) echo "unknown option $a"; exit 2 ;; esac
 done
 
+ARCH="$(uname -m)"   # arm64 or x86_64
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+
 say() { printf '\033[36m[re-env]\033[0m %s\n' "$*"; }
 warn() { printf '\033[33m[re-env]\033[0m %s\n' "$*"; }
 
@@ -36,26 +41,58 @@ for a in json.load(sys.stdin)["assets"]:
     if re.search(sys.argv[1], a["name"], re.I): print(a["browser_download_url"]); break' "$3"
 }
 
+# Make an app double-clickable: no quarantine flag, and a fresh LaunchServices record.
+# An app that LaunchServices registered while it was still being copied keeps a stale
+# record ("incorrect executable format", -10661) even though its binary runs fine.
+register_app() {  # path.app
+  xattr -dr com.apple.quarantine "$1" 2>/dev/null || true
+  "$LSREGISTER" -f "$1" >/dev/null 2>&1 || true
+}
+
+# Copy the first .app of a DMG to target.app. ditto keeps symlinks, signatures and
+# extended attributes; the copy goes to a .partial folder first and is renamed when
+# complete, so neither Spotlight nor LaunchServices ever sees a half-copied app.
+install_dmg_app() {  # url target.app
+  local url="$1" dest="$2" dmg=/tmp/re-env-app.dmg mnt="" ok=0
+  rm -rf "$dest.partial" "$dmg"
+  curl -fL -o "$dmg" "$url" || return 1
+  mnt="$(hdiutil attach -nobrowse -readonly -noautoopen "$dmg" | awk -F'\t' '/\/Volumes\//{print $NF}' | tail -1)"
+  if [ -n "$mnt" ]; then
+    local apps=("$mnt"/*.app)
+    if [ -d "${apps[0]}" ] && ditto "${apps[0]}" "$dest.partial"; then
+      rm -rf "$dest" && mv "$dest.partial" "$dest" && ok=1
+    fi
+    hdiutil detach -quiet "$mnt" || true
+  fi
+  rm -rf "$dmg" "$dest.partial"
+  [ "$ok" = 1 ] && register_app "$dest"
+  [ "$ok" = 1 ]
+}
+
+# Unpack a zip. macOS unzip chokes on some UTF-8 names (an umlaut in capa-rules); ditto does not.
+unzip_to() {  # zip dir
+  mkdir -p "$2" && ditto -x -k "$1" "$2"
+}
+
 if ! command -v brew >/dev/null; then
   echo "Homebrew is missing. Install it first (asks for your password):"
   echo '  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
   exit 1
 fi
 mkdir -p "$ROOT" "$ROOT/apps" "$ROOT/ghidra-projects" "$ROOT/ghidra-live"
-cp "$HERE/re_mcp.py" "$HERE/requirements.txt" "$ROOT/"
+cp "$HERE/re_mcp.py" "$HERE/ghidra_mcp.py" "$HERE/requirements.txt" "$ROOT/"
 
 say "Homebrew packages"
 brew install uv radare2 yara binwalk upx
-[ "$GUI" = 1 ] && { brew install --cask imhex || warn "ImHex skipped"; }
 
 # --- JDK 25 ----------------------------------------------------------------------
 JDK="$(/usr/libexec/java_home -F -v 25 2>/dev/null || true)"   # -F: no fallback to other versions
 if [ -z "$JDK" ]; then
   JDK="$ROOT/jdk/Contents/Home"
   if [ ! -x "$JDK/bin/java" ]; then
-    ARCH=aarch64; [ "$(uname -m)" = x86_64 ] && ARCH=x64
-    say "download Microsoft OpenJDK 25 ($ARCH)"
-    curl -fL -o /tmp/jdk25.tgz "https://aka.ms/download-jdk/microsoft-jdk-25-macos-$ARCH.tar.gz"
+    JARCH=aarch64; [ "$ARCH" = x86_64 ] && JARCH=x64
+    say "download Microsoft OpenJDK 25 ($JARCH)"
+    curl -fL -o /tmp/jdk25.tgz "https://aka.ms/download-jdk/microsoft-jdk-25-macos-$JARCH.tar.gz"
     rm -rf "$ROOT/jdk" && mkdir -p "$ROOT/jdk"
     tar xzf /tmp/jdk25.tgz -C "$ROOT/jdk" --strip-components=1 && rm -f /tmp/jdk25.tgz
   fi
@@ -75,7 +112,7 @@ if [ ! -x "$G/support/analyzeHeadless" ] || [ "$FORCE" = 1 ]; then
 fi
 sed -i '' "s|^JAVA_HOME_OVERRIDE=.*|JAVA_HOME_OVERRIDE=$JDK|" "$G/support/launch.properties"
 # The release zip ships no macOS decompiler binaries: build them once (needs Xcode CLT).
-PLAT=mac_arm_64; [ "$(uname -m)" = x86_64 ] && PLAT=mac_x86_64
+PLAT=mac_arm_64; [ "$ARCH" = x86_64 ] && PLAT=mac_x86_64
 if [ ! -x "$G/Ghidra/Features/Decompiler/build/os/$PLAT/decompile" ]; then
   if xcode-select -p >/dev/null 2>&1; then
     say "building Ghidra native decompiler for $PLAT (a few minutes)"
@@ -91,9 +128,13 @@ VENV="$ROOT/venv"
 [ -x "$VENV/bin/python" ] || uv venv --python 3.13 "$VENV"
 uv pip install --python "$VENV/bin/python" -r "$ROOT/requirements.txt"
 if [ ! -d "$ROOT/capa-rules/nursery" ] || [ "$FORCE" = 1 ]; then
-  curl -fL -o /tmp/capa-rules.zip "https://github.com/mandiant/capa-rules/archive/refs/tags/$CAPA_RULES_TAG.zip"
-  rm -rf "$ROOT/capa-rules" /tmp/capa-rules-unzip && mkdir -p /tmp/capa-rules-unzip
-  unzip -q /tmp/capa-rules.zip -d /tmp/capa-rules-unzip && mv /tmp/capa-rules-unzip/capa-rules-* "$ROOT/capa-rules"
+  rm -rf /tmp/capa-rules-unzip
+  if curl -fL -o /tmp/capa-rules.zip "https://github.com/mandiant/capa-rules/archive/refs/tags/$CAPA_RULES_TAG.zip" \
+     && unzip_to /tmp/capa-rules.zip /tmp/capa-rules-unzip; then
+    rm -rf "$ROOT/capa-rules" && mv /tmp/capa-rules-unzip/capa-rules-* "$ROOT/capa-rules"
+  else
+    warn "capa rules skipped (download or unpack failed)"
+  fi
   rm -rf /tmp/capa-rules.zip /tmp/capa-rules-unzip
 fi
 
@@ -101,7 +142,7 @@ fi
 if ! ls "$ROOT"/capa-sigs/*.sig >/dev/null 2>&1 || [ "$FORCE" = 1 ]; then
   rm -rf /tmp/capa-src && mkdir -p /tmp/capa-src
   if curl -fL -o /tmp/capa-src.zip "https://github.com/mandiant/capa/archive/refs/tags/$CAPA_RULES_TAG.zip" \
-     && unzip -q /tmp/capa-src.zip 'capa-*/sigs/*' -d /tmp/capa-src; then
+     && unzip_to /tmp/capa-src.zip /tmp/capa-src && ls -d /tmp/capa-src/capa-*/sigs >/dev/null 2>&1; then
     rm -rf "$ROOT/capa-sigs" && mv /tmp/capa-src/capa-*/sigs "$ROOT/capa-sigs"
   else
     warn "capa signatures skipped"
@@ -128,35 +169,52 @@ if [ ! -f "$SKILL_DIR/SKILL.md" ] || [ "$FORCE" = 1 ]; then
   rm -rf /tmp/re-skill
 fi
 
-# --- Detect It Easy app and r2mcp (both optional) -------------------------------------
-if [ "$GUI" = 1 ] && ! ls -d "$ROOT"/apps/*.app >/dev/null 2>&1; then
-  DMG="$(asset_url horsicq/DIE-engine latest 'mac.*\.dmg$' || true)"
-  MNT=""
-  if [ -n "$DMG" ] && curl -fL -o /tmp/die.dmg "$DMG" \
-     && MNT="$(hdiutil attach -nobrowse -readonly /tmp/die.dmg | awk -F'\t' '/\/Volumes\//{print $NF}' | tail -1)" \
-     && [ -n "$MNT" ] && cp -R "$MNT"/*.app "$ROOT/apps/"; then
-    say "Detect It Easy app -> $ROOT/apps"
+# --- Detect It Easy and ImHex apps, r2mcp (all optional) -----------------------------
+# Both apps come straight from their GitHub releases (the Homebrew ImHex cask fails
+# Gatekeeper). Downloaded with curl, they carry no quarantine flag.
+if [ "$GUI" = 1 ]; then
+  DIE_APP="$ROOT/apps/die.app"
+  if [ ! -x "$DIE_APP/Contents/MacOS/diec" ] || [ "$FORCE" = 1 ]; then
+    DMG="$(asset_url horsicq/DIE-engine latest "mac_${ARCH}.*\\.dmg\$" || true)"
+    if [ -n "$DMG" ] && install_dmg_app "$DMG" "$DIE_APP"; then
+      say "Detect It Easy app -> $DIE_APP"
+    else
+      warn "Detect It Easy app skipped (re-tools then has no DIE scan on Apple Silicon)"
+    fi
   else
-    warn "Detect It Easy app skipped (the die-python engine is installed anyway)"
+    register_app "$DIE_APP"   # repairs a copy made by older versions of this script
   fi
-  [ -n "$MNT" ] && { hdiutil detach -quiet "$MNT" || true; }
-  rm -f /tmp/die.dmg
+  IMHEX_APP="$ROOT/apps/ImHex.app"
+  if [ ! -d "$IMHEX_APP" ] || [ "$FORCE" = 1 ]; then
+    DMG="$(asset_url WerWolv/ImHex latest "macOS-${ARCH}\\.dmg\$" || true)"
+    if [ -n "$DMG" ] && install_dmg_app "$DMG" "$IMHEX_APP"; then
+      say "ImHex app -> $IMHEX_APP"
+    else
+      warn "ImHex skipped"
+    fi
+  fi
 fi
 command -v r2mcp >/dev/null || r2pm -Uci r2mcp || warn "r2mcp skipped (radare2 MCP server)"
 
 # --- Claude Code MCP servers -------------------------------------------------------------
-add_mcp() {  # name args...
-  local name="$1"; shift
-  if claude mcp get "$name" >/dev/null 2>&1 && [ "$FORCE" = 0 ]; then say "MCP '$name' already registered, kept"; return; fi
+add_mcp() {  # name keep-if-contains args...
+  # An existing entry is kept unless --force, or unless it lacks the given text
+  # (e.g. an old "ghidra" entry that still calls pyghidra-mcp without the wrapper).
+  local name="$1" expect="$2" cur; shift 2
+  cur="$(claude mcp get "$name" 2>/dev/null || true)"
+  if [ -n "$cur" ] && [ "$FORCE" = 0 ] && [[ "$cur" == *"$expect"* ]]; then
+    say "MCP '$name' already registered, kept"; return
+  fi
   claude mcp remove -s user "$name" >/dev/null 2>&1 || true
   claude mcp add -s user "$name" "$@"
 }
 if command -v claude >/dev/null; then
-  add_mcp re-tools -e RE_ENV_HOME="$ROOT" -e GHIDRA_INSTALL_DIR="$G" -- "$VENV/bin/python" "$ROOT/re_mcp.py"
-  add_mcp ghidra -e GHIDRA_INSTALL_DIR="$G" -e JAVA_HOME="$JDK" -- "$VENV/bin/pyghidra-mcp" --project-path "$ROOT/ghidra-projects"
-  add_mcp ghidra-live --transport http http://127.0.0.1:8765/mcp
+  add_mcp re-tools re_mcp.py -e RE_ENV_HOME="$ROOT" -e GHIDRA_INSTALL_DIR="$G" -- "$VENV/bin/python" "$ROOT/re_mcp.py"
+  # ghidra_mcp.py picks a project no other Claude session holds, see the file header.
+  add_mcp ghidra ghidra_mcp.py -e GHIDRA_INSTALL_DIR="$G" -e JAVA_HOME="$JDK" -- "$VENV/bin/python" "$ROOT/ghidra_mcp.py" --project-path "$ROOT/ghidra-projects"
+  add_mcp ghidra-live 8765 --transport http http://127.0.0.1:8765/mcp
   R2MCP="$(command -v r2mcp || ls "$HOME"/.local/share/radare2/prefix/bin/r2mcp 2>/dev/null || true)"
-  [ -n "$R2MCP" ] && add_mcp radare2 -- "$R2MCP"
+  [ -n "$R2MCP" ] && add_mcp radare2 r2mcp -- "$R2MCP"
 else
   warn "claude CLI not found: install Claude Code, then run this script again to register the MCP servers"
 fi

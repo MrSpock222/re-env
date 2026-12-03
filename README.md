@@ -49,7 +49,20 @@ bash install-macos.sh
 ```
 
 Needs Homebrew and the Xcode Command Line Tools (`xcode-select --install`); everything
-else goes to `~/re-env`. Options: `--no-gui`, `--force`.
+else goes to `~/re-env`. Options: `--no-gui`, `--force`. Running it again is safe and
+repairs an older install (app registration, MCP entries that changed).
+
+- **Apps:** Detect It Easy and ImHex land in `~/re-env/apps` (`die.app`, `ImHex.app`),
+  taken from their GitHub release DMGs. The Homebrew ImHex cask is not used because
+  Gatekeeper blocks it.
+- **Detect It Easy on Apple Silicon:** `die-python` has no arm64 build, so it is skipped
+  there (marker in `requirements.txt`) and the `re-tools` DIE scan calls `diec` from
+  `die.app` instead (or `$DIEC`).
+- **MCP `ghidra`:** starts through `ghidra_mcp.py`. A Ghidra project can be open in one
+  process only; when a second Claude Code session (or a server left over from a session
+  that crashed) holds `my_project`, the wrapper stops the leftover or uses `my_project-2`,
+  `-3`, ... instead of failing with "Unable to lock project". Check for leftovers with
+  `pgrep -fl pyghidra-mcp`.
 
 ## Live mode
 
