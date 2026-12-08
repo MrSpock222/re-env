@@ -199,8 +199,17 @@ window (Windows) and the re-tools log window.
   an ARTEX task for a static analysis of FILE, copies FILE into the task's sandbox folder
   and stays in the middle: every 30 s it checks Docker, ARTEX, the launcher and Ghidra Live
   again and restarts what fell over, and it prints progress, each new finding and the end.
-  Options: `--goal TEXT`, `--name TEXT`, `--own` (your own program: put it on the workspace
-  trusted list), `--no-watch`; `--watch TASK_ID` follows a task that is already running.
+  Started from the icon it asks for the task (what to find out), the mode, the model and the
+  effort; Enter keeps the default. Options instead of the questions: `--goal TEXT`,
+  `--mode static|dynamic` (dynamic: the file may run, but only in ARTEX's sandbox container
+  or the offline Windows Sandbox with x64dbg / Procmon, never on the host), `--model
+  opus|sonnet|fable|haiku|<id>`, `--effort low|medium|high|xhigh|max`, `--name TEXT`, `--own`
+  (your own program: put it on the workspace trusted list), `--no-watch`; `--watch TASK_ID`
+  follows a task that is already running.
+- Model and effort are ARTEX LLM profiles ("Claude Code - Opus 5.5 - high", ...; RE Start
+  creates a standard set, `--profiles` only that). The artex-claude launcher runs a task's
+  agents with the model and effort of the task's profile, so in the ARTEX console you pick
+  them in the task's LLM settings; there the mode goes into the task description.
 - The agents pass results to each other through ARTEX (facts, findings, worker traces) and
   the shared Ghidra project; the launcher tells each run where its `/workspace` is on the
   host and when a tool is missing.
