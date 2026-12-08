@@ -25,6 +25,14 @@ analysis in ARTEX (artex-claude) and stays in the middle while it runs.
                       are approved automatically, the rest waits for you in the ARTEX
                       console (Approvals); --no-auto-approve = you approve every host
       --no-watch      start the task and exit
+      --complete ID   mark task ID done by hand (e.g. a paused one); every result stays
+      --no-history    do not reuse earlier runs. By default a new task builds on the
+                      earlier ARTEX tasks of the same file (same SHA-256) or of another
+                      version of the same program (same file name without version
+                      numbers): their facts and findings are inherited read-only
+                      (ARTEX source tasks), their notes, scripts and patches are copied to
+                      /workspace/previous/<task id>/, and Ghidra Live's earlier import
+                      (with its renames and comments) is reused
       --no-browser    do not open the task in the ARTEX console (default: RE Start opens
                       it in your browser when the task starts, and with --watch)
   Started without --goal/--mode/--model/--effort in a console (the desktop icon), it asks
@@ -529,8 +537,172 @@ OWN_NET_TEXT = (
     "send no credentials or tokens found in the binary to any host.")
 
 
+FILE_INDEX = ROOT / "artex-claude" / "file-index.json"   # task folder file -> sha256 cache
+PREV_EXTS = {".txt", ".md", ".json", ".py", ".ps1", ".sh", ".log", ".csv", ".yaml", ".yml", ".ini",
+             ".cfg", ".toml", ".xml", ".html", ".patch", ".diff", ".c", ".h", ".rs", ".go", ".r2", ".gdt"}
+PREV_MAX_FILE, PREV_MAX_TOTAL, MAX_SOURCES = 1 << 20, 32 << 20, 8
+HISTORY_TEXT = (
+    " Earlier runs on this program: {runs}. Build on them instead of starting over: their facts, intents and "
+    "findings are inherited read-only on your blackboard (ARTEX source tasks), their notes, scripts and patches "
+    "are copied to /workspace/previous/<task id>/ (FILES.txt there lists every file of that run, binaries "
+    "included, with its path on the operator's host: {host}). Re-check what matters when the file is a "
+    "different version. Ghidra Live may already hold the program from those runs with their renames and "
+    "comments: call list_project_binaries first; reuse a program with the same file name whose SHA-256 "
+    "(list_project_binary_metadata) matches {sha}; for a different version import this file next to it "
+    "and use the old one to find the same functions quickly. The operator wants to see what you reuse: "
+    "first post one re-tools live_note (German) that starts with \"Aus früheren Läufen:\" and names what you "
+    "take over (which task, which findings/facts/notes/patches, the Ghidra import); prefix every later "
+    "live_note that relies on an earlier result with \"[Lauf #<id>]\"; and give the final report a section "
+    "\"Aus früheren Läufen übernommen\" that lists each reused result, whether you re-checked it, and what "
+    "is new in this run.")
+LIVE_LOG = Path(os.environ.get("RE_ENV_LOG", ROOT / "claude-live.log"))   # the RE-Protokoll window
+
+
+def live_log(line: str) -> None:
+    """Writes a line to the RE-Protokoll window (the re-tools live log)."""
+    try:
+        LIVE_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with LIVE_LOG.open("a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%H:%M:%S')}  {line}\n")
+    except OSError:
+        pass
+
+
+def run_label(r: dict) -> str:
+    return f"Task {r['id']} ({'gleiche Datei' if r['same'] else 'andere Version: ' + r['file']}, {r['status']})"
+
+
+def history_details(c, runs: list[dict]) -> None:
+    """Adds the findings count of each earlier run (r["findings"]) for the summary."""
+    for r in runs:
+        try:
+            f = (api(c, "GET", f"/api/tasks/{r['id']}") or {}).get("findings") or {}
+            r["findings"] = sum(int(v or 0) for v in f.values())
+        except Exception:  # noqa: BLE001
+            r["findings"] = None
+
+
+GENERIC_NAMES = {"setup", "install", "installer", "app", "main", "program", "sample", "test", "target",
+                 "payload", "update", "updater", "launcher", "client", "server", "service", "lib", "libmain"}
+
+
+def sha256_file(path: Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def program_key(name: str) -> str:
+    """File name without extension, version numbers and setup words: spool-0.2.3-beta.1_x64-setup.exe -> spool."""
+    stem = Path(name).name.lower()
+    stem = re.sub(r"\.(exe|dll|msi|dmg|pkg|app|zip|apk|aab|ipa|bin|elf|so|dylib|appimage|deb|rpm)$", "", stem)
+    stem = re.split(r"[-_ .]v?\d+(?:\.\d+)+", stem)[0]
+    words = r"setup|installer|install|x64|x86|amd64|arm64|win64|win32|portable|beta|alpha|rc\d*|" \
+            r"patched|unpacked|dumped|mod|modified|cracked|orig|original|copy|old|new|signed|unsigned"
+    while True:
+        shorter = re.sub(rf"[-_ .\(](?:{words})\)?$", "", stem)
+        if shorter == stem:
+            break
+        stem = shorter
+    return stem.strip("-_ .")
+
+
+def related_tasks(c, file: Path) -> list[dict]:
+    """Earlier ARTEX tasks whose task folder holds the same file (sha256) or another version of the
+    same program, newest first: [{"id", "name", "status", "file", "same"}]."""
+    try:
+        tasks = (api(c, "GET", "/api/tasks") or {}).get("tasks") or []
+    except Exception:  # noqa: BLE001
+        return []
+    try:
+        index = json.loads(FILE_INDEX.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        index = {}
+    want_sha, want_key = sha256_file(file), program_key(file.name)
+    if want_key in GENERIC_NAMES or len(want_key) < 3:   # setup.exe, app.exe: only the same file counts
+        want_key = ""
+    out = []
+    for t in tasks:
+        tid = str(t.get("id"))
+        folder = TASKS_DIR / tid
+        if not folder.is_dir():
+            continue
+        best = None
+        for f in folder.iterdir():
+            if not f.is_file() or f.stat().st_size < 1024:
+                continue
+            st = f.stat()
+            k = f"{f}|{st.st_size}|{int(st.st_mtime)}"
+            if k not in index:
+                index[k] = sha256_file(f)
+            if index[k] == want_sha:
+                best = {"file": f.name, "same": True}
+                break
+            if program_key(f.name) == want_key and want_key:
+                best = best or {"file": f.name, "same": False}
+        if best:
+            out.append({"id": tid, "name": t.get("name") or "", "status": t.get("status") or "", **best,
+                        "created": t.get("created_unix") or 0})
+    try:
+        FILE_INDEX.parent.mkdir(parents=True, exist_ok=True)
+        FILE_INDEX.write_text(json.dumps(index), encoding="utf-8")
+    except OSError:
+        pass
+    out.sort(key=lambda r: (not r["same"], -int(r["created"] or 0)))
+    return out[:MAX_SOURCES]
+
+
+def copy_previous(tid: str, runs: list[dict]) -> None:
+    """Copies the text results (notes, scripts, patches) of earlier runs into the new task folder
+    (/workspace/previous/<id>/), lists every file of those runs in FILES.txt there, sets
+    r["copied"]/r["files"] and writes previous/README.md, the overview for the operator."""
+    total = 0
+    for r in runs:
+        src, dst = TASKS_DIR / r["id"], TASKS_DIR / tid / "previous" / r["id"]
+        dst.mkdir(parents=True, exist_ok=True)
+        listing, copied = [], []
+        for f in sorted(src.rglob("*")):
+            rel = f.relative_to(src)
+            if not f.is_file() or rel.parts[0] == "previous":
+                continue
+            size = f.stat().st_size
+            listing.append(f"{size:>12}  {rel.as_posix():<60}  {f}")
+            if f.suffix.lower() in PREV_EXTS and size <= PREV_MAX_FILE and total + size <= PREV_MAX_TOTAL:
+                try:
+                    (dst / rel).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(f, dst / rel)
+                except OSError:   # locked or vanished: FILES.txt still lists it
+                    continue
+                total += size
+                copied.append(rel.as_posix())
+        r["copied"], r["files"] = copied, len(listing)
+        (dst / "FILES.txt").write_text(
+            f"Task {r['id']} ({r['name']}, {r['status']}, {'same file' if r['same'] else 'other version: ' + r['file']})\n"
+            f"size          path in that run (/workspace/...)                             path on the operator's host\n"
+            + "\n".join(listing) + "\n", encoding="utf-8")
+    lines = [f"# Task {tid}: Ergebnisse früherer Läufe", "",
+             "Diese Läufe stehen dem neuen Task zur Verfügung. Ihre Findings und Fakten erscheinen in der "
+             "ARTEX-Konsole mit dem Hinweis \"Source #<id> · read-only\"; was die Agenten davon nutzen, "
+             "steht im RE-Protokoll (Zeilen mit \"Aus früheren Läufen\" und \"[Lauf #<id>]\") und im "
+             "Abschlussbericht (Abschnitt \"Aus früheren Läufen übernommen\").", ""]
+    for r in runs:
+        n = r.get("findings")
+        lines.append(f"## {run_label(r)}: {r['name']}")
+        lines.append(f"- Findings: {n if n is not None else '?'}, Dateien im Lauf: {r.get('files', 0)}, "
+                     f"kopiert nach previous/{r['id']}/: {len(r.get('copied', []))}")
+        lines += [f"  - {p}" for p in r.get("copied", [])[:50]]
+        if len(r.get("copied", [])) > 50:
+            lines.append(f"  - ... und {len(r['copied']) - 50} weitere (siehe FILES.txt)")
+        lines.append("")
+    (TASKS_DIR / tid / "previous" / "README.md").write_text("\n".join(lines), encoding="utf-8")
+
+
 def create_task(c, file: Path, goal: str, name: str, mode: str = "static", profile_id: str = "",
-                own_net: bool = False, scope: list[str] | None = None, auto_approve: bool = False) -> str:
+                own_net: bool = False, scope: list[str] | None = None, auto_approve: bool = False,
+                history: list[dict] | None = None) -> str:
     desc = (f"Reverse-engineering analysis ({mode}) of {file.name}. In the sandbox it is /workspace/{file.name}; "
             f"on the operator's host the same file is {TASKS_DIR}{os.sep}<task id>{os.sep}{file.name} (the original: {file}), "
             "readable by the host tools re-tools (file_info, detect_it_easy, strings, floss, capa, yara_scan, entropy_map, "
@@ -540,7 +712,14 @@ def create_task(c, file: Path, goal: str, name: str, mode: str = "static", profi
         desc += OWN_NET_TEXT.format(tasks=f"{TASKS_DIR}{os.sep}<task id>{os.sep}downloads",
                                     scope=", ".join(scope) or "none yet",
                                     approve=AUTO_TEXT if auto_approve else MANUAL_TEXT)
+    history = history or []
+    if history:
+        runs = ", ".join(f"task {r['id']} ({'same file' if r['same'] else 'other version ' + r['file']}, {r['status']})"
+                         for r in history)
+        desc += HISTORY_TEXT.format(runs=runs, host=f"{TASKS_DIR}{os.sep}<id>", sha=sha256_file(file))
     body = {"name": name, "description": desc, "goal": f"[targetless] {goal}", "timeout_seconds": 3 * 3600}
+    if history:
+        body["source_task_ids"] = [r["id"] for r in history]   # ARTEX: facts/findings inherited read-only
     if own_net:
         body["target_gate"] = True   # new hosts need the operator's approval in the console
     if profile_id:
@@ -552,6 +731,8 @@ def create_task(c, file: Path, goal: str, name: str, mode: str = "static", profi
     dst = TASKS_DIR / tid
     dst.mkdir(parents=True, exist_ok=True)
     shutil.copy2(file, dst / file.name)
+    if history:
+        copy_previous(tid, history)
     if own_net and auto_approve:
         AUTO_APPROVE_DIR.mkdir(parents=True, exist_ok=True)
         (AUTO_APPROVE_DIR / f"{tid}.json").write_text(json.dumps({"program": str(file)}), encoding="utf-8")
@@ -636,7 +817,8 @@ def watch(tid: str) -> None:
             for it in items.get("items", []) if isinstance(items, dict) else []:
                 if it.get("id") not in seen:
                     seen.add(it.get("id"))
-                    say(f"  finding [{it.get('severity')}] {it.get('name')}")
+                    src = f" (from earlier run, task {it.get('source_task_id')})" if it.get("inherited") else ""
+                    say(f"  finding [{it.get('severity')}] {it.get('name')}{src}")
             if t.get("status") not in ("running", "pending", "queued", "planning", "paused"):
                 say(f"task {tid} ended: {t.get('status')}. Report and findings: {ARTEX_URL}")
                 return
@@ -661,8 +843,18 @@ def main() -> int:
     ap.add_argument("--auto-approve", dest="auto_approve", action=argparse.BooleanOptionalAction, default=None)
     ap.add_argument("--no-watch", action="store_true")
     ap.add_argument("--no-browser", action="store_true", help="do not open the ARTEX console in the browser")
+    ap.add_argument("--no-history", action="store_true", help="do not build on earlier runs of this program")
     ap.add_argument("--watch", metavar="TASK_ID")
+    ap.add_argument("--complete", metavar="TASK_ID", help="mark a task done by hand (e.g. a paused one); results stay")
     a = ap.parse_args()
+    if a.complete:
+        try:
+            api(client(), "POST", f"/api/tasks/{a.complete}/control", {"action": "complete"})
+        except Exception as e:  # noqa: BLE001
+            say(f"task {a.complete} not completed: {e}")
+            return 1
+        say(f"task {a.complete} is done now; its findings, facts, files and report stay")
+        return 0
     if not preflight():
         say("the suite is not ready (see !! above)")
         return 1
@@ -729,8 +921,32 @@ def main() -> int:
         say("note: --scope for a file only applies with --own and --mode dynamic/auto; ignored")
         scope = []
     auto_approve = own_net and a.auto_approve is not False
+    history = [] if a.no_history else related_tasks(c, f)
+    if a.no_history:
+        say("earlier runs: not used (--no-history)")
+    elif not history:
+        say("earlier runs: none for this program")
+    if history:
+        history_details(c, history)
+        say("earlier runs of this program:")
+        for r in history:
+            n = r.get("findings")
+            say(f"  {run_label(r)}: {r['name']}, {n if n is not None else '?'} findings")
+        if interactive and ask("Build on them (inherit their facts/findings, notes, Ghidra import)?", ["y", "n"], "y") != "y":
+            history = []
     tid = create_task(c, f, goal, a.name or f"{f.name} {mode} analysis", mode, profile_id, own_net, scope,
-                      auto_approve)
+                      auto_approve, history)
+    if history:
+        say(f"task {tid} builds on task(s) {', '.join(r['id'] for r in history)}:")
+        for r in history:
+            say(f"  {run_label(r)}: findings/facts inherited read-only, "
+                f"{len(r.get('copied', []))} of {r.get('files', 0)} files copied to previous/{r['id']}/")
+        say(f"  overview: {TASKS_DIR / tid / 'previous' / 'README.md'}; in the console inherited results "
+            "carry \"Source #<id>\", the agents mark reuse in the RE-Protokoll with [Lauf #<id>]")
+        live_log(f"# Task {tid} baut auf früheren Läufen auf: " + "; ".join(
+            f"{run_label(r)}, {r.get('findings', '?')} Findings, {len(r.get('copied', []))} Dateien kopiert"
+            for r in history))
+        live_log(f"# Übersicht: {TASKS_DIR / tid / 'previous' / 'README.md'}")
     if own_net:
         say(f"the agents may contact the program's own servers read-only: {', '.join(scope) or 'none given'}; "
             "they find the others in the program. "
