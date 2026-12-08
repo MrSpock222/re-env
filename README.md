@@ -240,6 +240,20 @@ window (Windows) and the re-tools log window.
 - The agents pass results to each other through ARTEX (facts, findings, worker traces) and
   the shared Ghidra project; the launcher tells each run where its `/workspace` is on the
   host and when a tool is missing.
+- Earlier runs are reused: RE Start looks for earlier ARTEX tasks of the same file (same
+  SHA-256) or of another version of the same program (file name without version numbers and
+  words like setup, x64, beta, patched; generic names such as `setup.exe` only match the
+  same file), at most 8, newest first. It lists them with their findings and asks (Enter =
+  yes); `--no-history` turns it off. The new task then inherits their facts, intents and
+  findings read-only (ARTEX source tasks), gets their notes, scripts and patches in
+  `/workspace/previous/<task id>/` (`FILES.txt` there lists every file of that run with its
+  host path), and is told to reuse Ghidra Live's import of the same file. Where you see it:
+  RE Start prints what it reuses and writes it to the RE-Protokoll window;
+  `~/re-env/artex/data/tasks/<id>/previous/README.md` is the overview; the ARTEX task page
+  shows "Builds on #<id>" and inherited findings carry "Source #<id> · read-only"; the
+  agents announce what they take over with a live note "Aus früheren Läufen: ...", mark
+  each later note that builds on it with `[Lauf #<id>]`, and the final report has a section
+  "Aus früheren Läufen übernommen" (what was reused, whether it was re-checked, what is new).
 
 ### Workspace window (Windows)
 
