@@ -278,6 +278,17 @@ Ghidra Live and pyghidra-mcp both open the Live project at start; at the same mo
 ended in "Project is Locked" and a GUI without a project. The installers patch the installed
 pyghidra-mcp (`patch_pyghidra_gui.py`, again after every update) so Ghidra opens it first.
 
+Ghidra Live is the real Ghidra GUI (CodeBrowser), not a headless Ghidra; the console window
+"Ghidra Live (Claude)" next to it is only its server log. RE Start and the ARTEX launcher
+start it, and on Windows and macOS it follows the agents: after every Ghidra Live call that
+names a function or an address (decompile, xrefs, rename, comment, type, disassemble, call
+graph) the PostToolUse hook `ghidra_follow.py` opens the program in the GUI if needed and
+jumps the CodeBrowser there, so you see the function the agent is reading or changing, and
+renames and comments appear live. It runs in the background and never slows a call down;
+its log is `~/re-env/logs/ghidra-follow.log`. Off: create `~/re-env/follow-off` (or
+`focus-off` for all window hooks). ARTEX's own Ghidra inside its container has no window;
+the launcher tells the agents to use the shared Ghidra Live instead.
+
 macOS has no Windows Sandbox: there the tools come to the front through `re-focus.sh`
 (next section), and `workspace.py show die|imhex FILE` also places the tool on the right
 half of the screen.
