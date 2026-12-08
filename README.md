@@ -201,15 +201,17 @@ window (Windows) and the re-tools log window.
   again and restarts what fell over, and it prints progress, each new finding and the end.
   Started from the icon it asks for the task (what to find out), the mode, the model and the
   effort; Enter keeps the default. Options instead of the questions: `--goal TEXT`,
-  `--mode static|dynamic` (dynamic: the file may run, but only in ARTEX's sandbox container
-  or the offline Windows Sandbox with x64dbg / Procmon, never on the host), `--model
+  `--mode static|dynamic|auto` (dynamic: the file may run, but only in ARTEX's sandbox
+  container or the offline Windows Sandbox with x64dbg / Procmon, never on the host; auto:
+  the agents start static and switch on dynamic runs or sandbox network themselves when the
+  goal needs them, within the same limits, and record why), `--model
   opus|sonnet|fable|haiku|<id>`, `--effort low|medium|high|xhigh|max`, `--name TEXT`, `--own`
   (your own program: put it on the workspace trusted list), `--no-watch`; `--watch TASK_ID`
   follows a task that is already running.
 - Websites, web apps and APIs: `re_start.py URL` (or type the URL when RE Start asks). It
   asks you to confirm that you own the target or may test it (`--authorized`), then for the
-  goal, `passive` (default: reconnaissance and reading only) or `active` (real but
-  non-destructive testing), extra hosts for the scope (`--scope`), model and effort. The
+  goal, `passive` (default: reconnaissance and reading only), `active` (real but
+  non-destructive testing) or `auto` (starts passive, turns active testing on where needed), extra hosts for the scope (`--scope`), model and effort. The
   task's ARTEX scope is the URL's host plus those; ARTEX's egress proxy blocks every other
   host. Meta/Instagram hosts are refused.
 - Model and effort are ARTEX LLM profiles ("Claude Code - Opus 5.5 - high", ...; RE Start
