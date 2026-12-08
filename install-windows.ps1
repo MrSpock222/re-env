@@ -374,7 +374,7 @@ Write-Utf8 "$Desktop\RE Start (Claude).cmd" @"
 chcp 65001 >nul
 title RE Start (Claude)
 rem Checks and starts the whole suite (Docker, ARTEX, launcher, re-tools, Ghidra Live,
-rem workspace, log window). Drop a file on this icon to analyse it as an ARTEX task.
+rem workspace, log window). Drop a file on this icon, or start it and type a file or URL.
 "$Py" "$Root\re_start.py" %*
 pause
 "@

@@ -206,6 +206,12 @@ window (Windows) and the re-tools log window.
   opus|sonnet|fable|haiku|<id>`, `--effort low|medium|high|xhigh|max`, `--name TEXT`, `--own`
   (your own program: put it on the workspace trusted list), `--no-watch`; `--watch TASK_ID`
   follows a task that is already running.
+- Websites, web apps and APIs: `re_start.py URL` (or type the URL when RE Start asks). It
+  asks you to confirm that you own the target or may test it (`--authorized`), then for the
+  goal, `passive` (default: reconnaissance and reading only) or `active` (real but
+  non-destructive testing), extra hosts for the scope (`--scope`), model and effort. The
+  task's ARTEX scope is the URL's host plus those; ARTEX's egress proxy blocks every other
+  host. Meta/Instagram hosts are refused.
 - Model and effort are ARTEX LLM profiles ("Claude Code - Opus 5.5 - high", ...; RE Start
   creates a standard set, `--profiles` only that). The artex-claude launcher runs a task's
   agents with the model and effort of the task's profile, so in the ARTEX console you pick
