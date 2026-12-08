@@ -702,7 +702,7 @@ def copy_previous(tid: str, runs: list[dict]) -> None:
 
 def create_task(c, file: Path, goal: str, name: str, mode: str = "static", profile_id: str = "",
                 own_net: bool = False, scope: list[str] | None = None, auto_approve: bool = False,
-                history: list[dict] | None = None) -> str:
+                history: list[dict] | None = None, trusted: bool = False) -> str:
     desc = (f"Reverse-engineering analysis ({mode}) of {file.name}. In the sandbox it is /workspace/{file.name}; "
             f"on the operator's host the same file is {TASKS_DIR}{os.sep}<task id>{os.sep}{file.name} (the original: {file}), "
             "readable by the host tools re-tools (file_info, detect_it_easy, strings, floss, capa, yara_scan, entropy_map, "
@@ -712,6 +712,10 @@ def create_task(c, file: Path, goal: str, name: str, mode: str = "static", profi
         desc += OWN_NET_TEXT.format(tasks=f"{TASKS_DIR}{os.sep}<task id>{os.sep}downloads",
                                     scope=", ".join(scope) or "none yet",
                                     approve=AUTO_TEXT if auto_approve else MANUAL_TEXT)
+    if trusted:
+        desc += (f" {file.name} is on the operator's workspace trusted list (the operator marked it as their own "
+                 "program), so the Windows Sandbox may get network for it via show_window(network=True) when a "
+                 "step needs it; do not ask the operator to trust it again.")
     history = history or []
     if history:
         runs = ", ".join(f"task {r['id']} ({'same file' if r['same'] else 'other version ' + r['file']}, {r['status']})"
@@ -909,8 +913,11 @@ def main() -> int:
     mode = mode or "static"
     c = client()
     profile_id = ensure_profile(c, model or "opus", effort or "") if (model or effort) else ""
+    trusted = False
     if a.own and WIN:
-        say(workspace("trust", str(f), timeout=60))
+        res = workspace("trust", str(f), timeout=60)
+        say(res)
+        trusted = "is on the trusted list" in res
     own_net = bool(a.own) and mode in ("auto", "dynamic")
     scope = [h for h in (a.scope or []) if h]
     bad = [h for h in scope if blocked(h)]
@@ -935,7 +942,7 @@ def main() -> int:
         if interactive and ask("Build on them (inherit their facts/findings, notes, Ghidra import)?", ["y", "n"], "y") != "y":
             history = []
     tid = create_task(c, f, goal, a.name or f"{f.name} {mode} analysis", mode, profile_id, own_net, scope,
-                      auto_approve, history)
+                      auto_approve, history, trusted)
     if history:
         say(f"task {tid} builds on task(s) {', '.join(r['id'] for r in history)}:")
         for r in history:
