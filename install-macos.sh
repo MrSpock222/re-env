@@ -350,10 +350,8 @@ cat > "$HOME/Desktop/RE Start (Claude).command" <<EOF
 #!/bin/bash
 printf '\033]0;RE Start (Claude)\007'
 # Checks and starts the whole suite (Docker, ARTEX, launcher, re-tools, Ghidra Live, log
-# window). Analyse a file: python3 ~/re-env/re_start.py FILE  (or type its path below).
+# window), then asks for a file or URL to analyse and the task settings.
 "$VENV/bin/python" "$ROOT/re_start.py"
-read -r -p "File to analyse (Enter = none): " F
-[ -n "\$F" ] && "$VENV/bin/python" "$ROOT/re_start.py" "\$F"
 EOF
 chmod +x "$HOME/Desktop/Ghidra Live (Claude).command" "$HOME/Desktop/Claude RE-Protokoll.command" "$HOME/Desktop/RE Start (Claude).command"
 

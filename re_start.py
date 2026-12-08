@@ -20,6 +20,15 @@ analysis in ARTEX (artex-claude) and stays in the middle while it runs.
   python re_start.py --profiles            create the Claude Code model/effort profiles
                                            in ARTEX (also done by every start), so the
                                            ARTEX console offers them per task as well
+  python re_start.py URL [options]         analyse a website / web app / API instead
+      --web passive|active
+                      passive (default): reconnaissance and reading only, no attacks.
+                      active: real vulnerability testing, but non-destructive (no DoS, no
+                      brute force, no data changes beyond test accounts)
+      --scope HOST    more hosts/IPs/CIDRs the agents may touch (repeatable); the URL's
+                      host is always in scope, everything else is blocked by ARTEX
+      --authorized    confirms you own the target or have written permission to test it
+                      (asked when started from the icon; required otherwise)
   python re_start.py --watch TASK_ID       stay in the middle of a running task
 
 What it makes sure of, in this order (Windows and macOS):
@@ -45,7 +54,10 @@ settings; write the mode (static/dynamic) into the task description there.
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
+import re
+import urllib.parse
 import os
 import shutil
 import subprocess
@@ -80,6 +92,21 @@ EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 # offered in the ARTEX console from the start
 STANDARD_PROFILES = [("opus", "medium"), ("opus", "high"), ("opus", "max"), ("sonnet", "medium"),
                      ("sonnet", "high"), ("fable", "high"), ("haiku", "low")]
+# Never targets of an ARTEX task from here (not Niklas' own; the Spool project's rule).
+BLOCKED_HOSTS = ("instagram.com", "facebook.com", "fbcdn.net", "cdninstagram.com", "meta.com",
+                 "graph.facebook.com", "graph.instagram.com", "threads.net", "whatsapp.com")
+WEB_GOAL = (
+    "Produce a web security assessment of the target: map the application (pages, endpoints, parameters, "
+    "authentication and session handling, technologies and versions), check transport security and headers, "
+    "and record every security-relevant weakness as a finding with evidence.")
+WEB_TEXT = {
+    "passive": ("Passive web analysis only: reconnaissance and reading (crawl, fetch pages and assets, inspect "
+                "headers, TLS, JavaScript, public endpoints). Send no attack payloads, no fuzzing, no brute force, "
+                "no state-changing requests."),
+    "active": ("Active web testing is allowed against the scope below, but non-destructive: no denial of service, "
+               "no brute force of real accounts, no data deletion or changes beyond test accounts, keep request "
+               "rates moderate."),
+}
 MODE_TEXT = {
     "static": ("Static analysis only: never execute the binary, no debugger, no network targets, do not contact "
                "any host it references."),
@@ -366,6 +393,95 @@ def ask(prompt: str, choices: list[str] | None = None, default: str = "") -> str
         print(f"  choose one of: {', '.join(choices)}")
 
 
+def scope_kind(value: str) -> str:
+    try:
+        if "/" in value:
+            ipaddress.ip_network(value, strict=False)
+            return "cidr"
+        ipaddress.ip_address(value)
+        return "ip"
+    except ValueError:
+        return "domain"
+
+
+FILE_EXTS = {"exe", "dll", "sys", "msi", "apk", "aab", "ipa", "dmg", "app", "pkg", "so", "dylib", "elf", "bin",
+             "jar", "zip", "7z", "rar", "py", "pyc", "js", "wasm", "img", "iso", "efi", "ko", "o", "a"}
+
+
+def as_url(target: str) -> str | None:
+    """The target as a URL when it is one (or a bare host name), else None."""
+    if re.match(r"^https?://", target, re.I):
+        return target
+    ext = target.rsplit("/", 1)[0].rsplit(".", 1)[-1].split(":")[0].lower()
+    if ext in FILE_EXTS:
+        return None
+    if not Path(target).exists() and re.match(r"^[A-Za-z0-9.-]+\.[A-Za-z]{2,}(:\d+)?(/.*)?$", target):
+        return "https://" + target
+    return None
+
+
+def blocked(host: str) -> bool:
+    h = host.lower().rstrip(".")
+    return any(h == b or h.endswith("." + b) for b in BLOCKED_HOSTS)
+
+
+def create_web_task(c, url: str, goal: str, name: str, web: str, scope: list[str], profile_id: str = "") -> str:
+    desc = (f"Web security analysis ({web}) of {url}. Scope: {', '.join(scope)}; ARTEX blocks every other host. "
+            + WEB_TEXT[web] + " The operator confirmed they own this target or have written permission to test it.")
+    body = {"name": name, "description": desc, "goal": goal, "timeout_seconds": 3 * 3600}
+    if profile_id:
+        body["llm_profile_ids"] = [int(profile_id)]
+    t = api(c, "POST", "/api/tasks", body)
+    tid = str(t["id"])
+    for v in scope:
+        api(c, "POST", f"/api/tasks/{tid}/scope", {"kind": scope_kind(v), "value": v, "reason": "set by RE Start"})
+    return tid
+
+
+def web_main(a, url: str) -> int:
+    host = urllib.parse.urlsplit(url).hostname or ""
+    scope = [host] + [x for x in (a.scope or []) if x and x != host]
+    bad = [h for h in scope if blocked(h)]
+    if bad:
+        say(f"refused: {', '.join(bad)} may not be a target here")
+        return 1
+    interactive = sys.stdin.isatty() and not any([a.goal, a.web, a.model, a.effort])
+    goal, web, model, effort = a.goal, a.web, a.model, a.effort
+    authorized = a.authorized
+    if sys.stdin.isatty() and not authorized:
+        print(f"\nWeb analysis of {url} (scope: {', '.join(scope)})")
+        authorized = ask("Do you own this target or have written permission to test it?", ["y", "n"], "n") == "y"
+    if not authorized:
+        say("not started: only targets you own or may test (confirm with --authorized)")
+        return 1
+    if interactive:
+        goal = ask("What should be found out? (task / goal)", None, "full web security assessment")
+        web = ask("Mode", ["passive", "active"], "passive")
+        more = ask("More hosts in scope (comma separated)", None, "none")
+        if more and more != "none":
+            extra = [h.strip() for h in more.split(",") if h.strip()]
+            if [h for h in extra if blocked(h)]:
+                say("refused: a blocked host is in the extra scope")
+                return 1
+            scope += [h for h in extra if h not in scope]
+        model = ask("Model", list(MODELS), "opus")
+        effort = ask("Effort", EFFORTS, "Claude Code setting")
+        if effort not in EFFORTS:
+            effort = ""
+    if not goal or goal == "full web security assessment":
+        goal = WEB_GOAL
+    web = web or "passive"
+    c = client()
+    profile_id = ensure_profile(c, model or "opus", effort or "") if (model or effort) else ""
+    tid = create_web_task(c, url, goal, a.name or f"{host} web {web} analysis", web, scope, profile_id)
+    say(f"task {tid} started for {url} ({web}, scope {', '.join(scope)}"
+        + (f", {profile_name(model or 'opus', effort or '')}" if profile_id else ", ARTEX default profile")
+        + f"): {ARTEX_URL}")
+    if not a.no_watch:
+        watch(tid)
+    return 0
+
+
 def create_task(c, file: Path, goal: str, name: str, mode: str = "static", profile_id: str = "") -> str:
     desc = (f"Reverse-engineering analysis ({mode}) of {file.name}. In the sandbox it is /workspace/{file.name}; "
             f"on the operator's host the same file is {TASKS_DIR}{os.sep}<task id>{os.sep}{file.name} (the original: {file}), "
@@ -432,6 +548,9 @@ def main() -> int:
     ap.add_argument("--model", help="opus, sonnet, fable, haiku or a model id")
     ap.add_argument("--effort", choices=EFFORTS)
     ap.add_argument("--profiles", action="store_true", help="create the model/effort profiles in ARTEX")
+    ap.add_argument("--web", choices=["passive", "active"])
+    ap.add_argument("--scope", action="append")
+    ap.add_argument("--authorized", action="store_true")
     ap.add_argument("--name")
     ap.add_argument("--own", action="store_true")
     ap.add_argument("--no-watch", action="store_true")
@@ -449,9 +568,16 @@ def main() -> int:
     if a.watch:
         watch(a.watch)
         return 0
+    if not a.file and sys.stdin.isatty():
+        a.file = ask("\nFile or URL to analyse", None, "none, only check the suite").strip('"')
+        if a.file == "none, only check the suite":
+            a.file = ""
     if not a.file:
-        say(f"everything is ready. Start an analysis: python re_start.py FILE   (console: {ARTEX_URL})")
+        say(f"everything is ready. Start an analysis: python re_start.py FILE|URL   (console: {ARTEX_URL})")
         return 0
+    url = as_url(a.file)
+    if url:
+        return web_main(a, url)
     f = Path(a.file).expanduser().resolve()
     if not f.is_file():
         say(f"{f} not found")
