@@ -120,13 +120,25 @@ def live_note(text: str) -> str:
 @mcp.tool()
 @logged
 def show_window(app: str, path: str = "") -> str:
-    """Bring a GUI window to the front so the user can watch (macOS). `app`: "ghidra"
-    (Ghidra Live; started from its desktop launcher if not running), "log" (the
-    Claude RE-Protokoll window; opened if needed), "die" or "imhex" (opens `path`
-    in that app when given)."""
+    """Bring a GUI window to the front so the user can watch. `app`: "ghidra"
+    (Ghidra Live; macOS starts it from its desktop launcher if not running), "log" (the
+    Claude RE-Protokoll window), "die" or "imhex" (opens `path` in that app when given).
+    Windows: the tools open in the workspace window, a Windows Sandbox without network on
+    the right of the screen (opened if needed); there also "x64dbg", "x32dbg", "procmon",
+    "procexp" and "explorer" (the folder of copied files). x64dbg runs `path` inside the
+    sandbox, so use it only when the user asked for dynamic analysis."""
+    if sys.platform == "win32":
+        ws = HOME_DIR / "workspace.py"
+        if not ws.is_file():
+            return f"{ws} is missing: run install-windows.ps1 again"
+        args = [sys.executable, str(ws), "show", app]
+        if path:
+            args.append(str(_file(path)))
+        r = _run(args, 300)
+        return (r.stdout.strip() or r.stderr.strip() or "done")
     script = HOME_DIR / "re-focus.sh"
     if sys.platform != "darwin":
-        return "show_window works on macOS only"
+        return "show_window works on Windows and macOS only"
     if not script.is_file():
         return f"{script} is missing: run install-macos.sh again"
     args = ["bash", str(script), "--start", app]

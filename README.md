@@ -188,6 +188,34 @@ repairs an older install (app registration, MCP entries that changed).
 3. In Claude Code, the `ghidra-live` tools (`open_program_in_gui`, `goto`, ...) move the
    Ghidra window while you watch.
 
+### Workspace window (Windows)
+
+One window on the right of the screen where the tools come up while Claude works, live and
+interactive. Double-click **Workspace (Claude)** on the desktop (or `python
+~/re-env/workspace.py start`): a Windows Sandbox opens on the right half of the main screen.
+Resize or move it as you like; it is not moved again.
+
+- When Claude calls a `re-tools` tool on a file, the file is copied into the sandbox and the
+  matching tool opens with it, maximized and in front: Detect It Easy for `detect_it_easy`,
+  `file_info`, `strings`, `capa`, ..., ImHex for `hexdump`. A Claude Code hook (added to
+  `~/.claude/settings.json` by the installer) does this before each call, also for the runs
+  of the ARTEX launcher. It only acts while the workspace is open.
+- `ghidra-live` calls bring Ghidra Live (on the host, Claude drives it over MCP) to the front
+  in the same spot as the sandbox window.
+- `show_window` opens a tool on request: `die`, `imhex`, `x64dbg`, `x32dbg`, `procmon`,
+  `procexp`, `explorer` in the sandbox, `ghidra` and `log` on the host. Opens the workspace
+  if needed.
+- The sandbox has no network, no printer, microphone or camera. Only the tool folders of
+  `~/re-env` are mapped in, read-only, plus `~/re-env/workspace/share` (commands from the
+  host and the copied files in `targets`). The tools are copied into the sandbox on first
+  use, which takes a few seconds. Closing the window discards everything inside it.
+- Needs the Windows feature **Windows Sandbox** (Windows Pro or Enterprise). Turn the hook
+  off with `~/re-env/focus-off`, like on macOS.
+
+macOS has no Windows Sandbox: there the tools come to the front through `re-focus.sh`
+(next section), and `workspace.py show die|imhex FILE` also places the tool on the right
+half of the screen.
+
 ### Window in front (macOS)
 
 Whatever Claude works in comes to the front, so you can watch it:

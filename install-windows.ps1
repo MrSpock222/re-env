@@ -136,7 +136,7 @@ function Install-Portable([string]$Name, [string]$Check, [string]$Repo, [string]
 
 New-Item -ItemType Directory -Force -Path $Root | Out-Null
 Read-Versions
-Copy-Item (Join-Path $Here 're_mcp.py'), (Join-Path $Here 'mcp_check.py'), (Join-Path $Here 'requirements.txt'), (Join-Path $Here 'skill-manifest.txt') $Root -Force
+Copy-Item (Join-Path $Here 're_mcp.py'), (Join-Path $Here 'mcp_check.py'), (Join-Path $Here 'requirements.txt'), (Join-Path $Here 'skill-manifest.txt'), (Join-Path $Here 'workspace.py'), (Join-Path $Here 'workspace-agent.ps1') $Root -Force
 
 # --- uv (Python manager) ------------------------------------------------------
 # winget does not always put uv on the PATH of other processes (a scheduled task found none),
@@ -356,6 +356,43 @@ chcp 65001 >nul
 title Claude RE-Protokoll
 powershell -NoProfile -Command "if (-not (Test-Path '$Root\claude-live.log')) { New-Item -ItemType File -Force '$Root\claude-live.log' | Out-Null }; Get-Content -Wait -Tail 40 '$Root\claude-live.log'"
 "@
+
+Write-Utf8 "$Desktop\Workspace (Claude).cmd" @"
+@echo off
+chcp 65001 >nul
+title Workspace (Claude)
+echo Opens the workspace window: a Windows Sandbox without network on the right half of the
+echo screen. Detect It Easy, ImHex, ... come up in it with the file Claude is analysing.
+"$Py" "$Root\workspace.py" start
+timeout /t 5 >nul
+"@
+
+# --- Claude Code hooks: tools Claude uses come up in the workspace window -----------------
+# PreToolUse hook in ~/.claude/settings.json (user scope): re-tools calls open the matching
+# GUI tool in the workspace sandbox (only while it is open), Ghidra Live calls bring Ghidra
+# to the front in the same spot. ARTEX launcher runs use the same settings, so their calls
+# show up too. Entries of an earlier run are replaced, everything else in the file is kept;
+# a backup goes next to it. Turn off: create $Root\focus-off.
+$Settings = Join-Path $HOME '.claude\settings.json'
+New-Item -ItemType Directory -Force -Path (Split-Path $Settings) | Out-Null
+if (Test-Path $Settings) { Copy-Item $Settings "$Settings.re-env.bak" -Force }
+$hookPy = @'
+import json, sys
+from pathlib import Path
+path, py, script = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+data = json.loads(path.read_text(encoding="utf-8") or "{}") if path.exists() else {}
+pre = data.setdefault("hooks", {}).setdefault("PreToolUse", [])
+pre[:] = [e for e in pre if not any("workspace.py" in h.get("command", "") for h in e.get("hooks", []))]
+pre.append({"matcher": "mcp__re-tools__.*|mcp__ghidra-live__.*", "hooks": [
+    {"type": "command", "command": f'"{py}" "{script}" hook', "timeout": 20}]})
+path.write_text(json.dumps(data, indent=2) + chr(10), encoding="utf-8")
+'@
+$ErrorActionPreference = 'Continue'
+$hookPy | & $Py - $Settings $Py "$Root\workspace.py"
+$hookOk = $LASTEXITCODE -eq 0
+$ErrorActionPreference = 'Stop'
+if ($hookOk) { Say "workspace hook -> $Settings (turn off: create $Root\focus-off)" }
+else { Warn "workspace hook skipped: $Settings is not valid JSON" }
 
 Say "done. Root: $Root"
 Say 'Restart Claude Code so it loads the MCP servers (check with: claude mcp list).'
