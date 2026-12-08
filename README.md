@@ -207,7 +207,9 @@ window (Windows) and the re-tools log window.
   goal needs them, within the same limits, and record why), `--model
   opus|sonnet|fable|haiku|<id>`, `--effort low|medium|high|xhigh|max`, `--name TEXT`, `--own`
   (your own program: put it on the workspace trusted list), `--no-watch`; `--watch TASK_ID`
-  follows a task that is already running.
+  follows a task that is already running. When a task starts (and with `--watch`) RE Start
+  opens its page in the ARTEX console in your default browser (Windows and macOS;
+  `--no-browser` turns that off).
 - Your own program with `dynamic` or `auto`: the agents may also contact the program's own
   servers (update, release, download hosts) read-only, e.g. to download the newest
   installer into the task folder (`~/re-env/artex/data/tasks/<id>/downloads`). You do not

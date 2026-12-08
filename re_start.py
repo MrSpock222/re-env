@@ -25,6 +25,8 @@ analysis in ARTEX (artex-claude) and stays in the middle while it runs.
                       are approved automatically, the rest waits for you in the ARTEX
                       console (Approvals); --no-auto-approve = you approve every host
       --no-watch      start the task and exit
+      --no-browser    do not open the task in the ARTEX console (default: RE Start opens
+                      it in your browser when the task starts, and with --watch)
   Started without --goal/--mode/--model/--effort in a console (the desktop icon), it asks
   for them; Enter keeps the default.
   python re_start.py --profiles            create the Claude Code model/effort profiles
@@ -76,6 +78,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import webbrowser
 from pathlib import Path
 
 ROOT = Path(os.environ.get("RE_ENV_HOME", Path.home() / "re-env"))
@@ -501,6 +504,8 @@ def web_main(a, url: str) -> int:
     say(f"task {tid} started for {url} ({web}, scope {', '.join(scope)}"
         + (f", {profile_name(model or 'opus', effort or '')}" if profile_id else ", ARTEX default profile")
         + f"): {ARTEX_URL}")
+    if not a.no_browser:
+        open_console(tid)
     if not a.no_watch:
         watch(tid)
     return 0
@@ -587,6 +592,16 @@ def approvals(c, tid: str, seen: set) -> None:
                 f"{p.get('target_key') or p.get('tool_name')} ({first})")
 
 
+def open_console(tid: str = "") -> None:
+    """Opens the ARTEX console in the default browser: the task's page if given."""
+    url = f"{ARTEX_URL}/function/tasks/detail?id={tid}" if tid else ARTEX_URL
+    try:
+        ok = webbrowser.open(url)
+    except Exception:  # noqa: BLE001
+        ok = False
+    say(f"ARTEX console {'opened' if ok else 'could not be opened, open it yourself'}: {url}")
+
+
 def watch(tid: str) -> None:
     c = client()
     say(f"watching task {tid}: {ARTEX_URL} (Ctrl+C stops watching, not the task)")
@@ -645,6 +660,7 @@ def main() -> int:
     ap.add_argument("--own", action="store_true")
     ap.add_argument("--auto-approve", dest="auto_approve", action=argparse.BooleanOptionalAction, default=None)
     ap.add_argument("--no-watch", action="store_true")
+    ap.add_argument("--no-browser", action="store_true", help="do not open the ARTEX console in the browser")
     ap.add_argument("--watch", metavar="TASK_ID")
     a = ap.parse_args()
     if not preflight():
@@ -657,6 +673,8 @@ def main() -> int:
     if a.profiles:
         return 0
     if a.watch:
+        if not a.no_browser:
+            open_console(a.watch)
         watch(a.watch)
         return 0
     if not a.file and sys.stdin.isatty():
@@ -721,6 +739,8 @@ def main() -> int:
     say(f"task {tid} started for {f.name} ({mode}"
         + (f", {profile_name(model or 'opus', effort or '')}" if profile_id else ", ARTEX default profile")
         + f"): {ARTEX_URL}")
+    if not a.no_browser:
+        open_console(tid)
     if WIN:
         say("workspace: " + workspace("show", "die", str(f), timeout=120))
     if not a.no_watch:
