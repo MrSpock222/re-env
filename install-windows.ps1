@@ -136,7 +136,7 @@ function Install-Portable([string]$Name, [string]$Check, [string]$Repo, [string]
 
 New-Item -ItemType Directory -Force -Path $Root | Out-Null
 Read-Versions
-Copy-Item (Join-Path $Here 're_mcp.py'), (Join-Path $Here 'mcp_check.py'), (Join-Path $Here 'requirements.txt'), (Join-Path $Here 'skill-manifest.txt'), (Join-Path $Here 'workspace.py'), (Join-Path $Here 'workspace-agent.ps1'), (Join-Path $Here 'patch_pyghidra_gui.py') $Root -Force
+Copy-Item (Join-Path $Here 're_mcp.py'), (Join-Path $Here 'mcp_check.py'), (Join-Path $Here 'requirements.txt'), (Join-Path $Here 'skill-manifest.txt'), (Join-Path $Here 'workspace.py'), (Join-Path $Here 'workspace-agent.ps1'), (Join-Path $Here 'patch_pyghidra_gui.py'), (Join-Path $Here 're_start.py') $Root -Force
 
 # --- uv (Python manager) ------------------------------------------------------
 # winget does not always put uv on the PATH of other processes (a scheduled task found none),
@@ -367,6 +367,16 @@ echo Opens the workspace window: a Windows Sandbox without network on the right 
 echo screen. Detect It Easy, ImHex, ... come up in it with the file Claude is analysing.
 "$Py" "$Root\workspace.py" start
 timeout /t 5 >nul
+"@
+
+Write-Utf8 "$Desktop\RE Start (Claude).cmd" @"
+@echo off
+chcp 65001 >nul
+title RE Start (Claude)
+rem Checks and starts the whole suite (Docker, ARTEX, launcher, re-tools, Ghidra Live,
+rem workspace, log window). Drop a file on this icon to analyse it as an ARTEX task.
+"$Py" "$Root\re_start.py" %*
+pause
 "@
 
 # --- Claude Code hooks: tools Claude uses come up in the workspace window -----------------

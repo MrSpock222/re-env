@@ -188,6 +188,23 @@ repairs an older install (app registration, MCP entries that changed).
 3. In Claude Code, the `ghidra-live` tools (`open_program_in_gui`, `goto`, ...) move the
    Ghidra window while you watch.
 
+### RE Start: everything ready, then analyse
+
+**RE Start (Claude)** on the desktop (or `python ~/re-env/re_start.py`) checks the whole
+suite and starts what is missing, in this order: Docker (Docker Desktop), ARTEX (its compose
+stack), the artex-claude launcher, re-tools (MCP self-test), Ghidra Live, the workspace
+window (Windows) and the re-tools log window.
+
+- `re_start.py FILE` (Windows: drop the file on the icon; macOS: type its path) then creates
+  an ARTEX task for a static analysis of FILE, copies FILE into the task's sandbox folder
+  and stays in the middle: every 30 s it checks Docker, ARTEX, the launcher and Ghidra Live
+  again and restarts what fell over, and it prints progress, each new finding and the end.
+  Options: `--goal TEXT`, `--name TEXT`, `--own` (your own program: put it on the workspace
+  trusted list), `--no-watch`; `--watch TASK_ID` follows a task that is already running.
+- The agents pass results to each other through ARTEX (facts, findings, worker traces) and
+  the shared Ghidra project; the launcher tells each run where its `/workspace` is on the
+  host and when a tool is missing.
+
 ### Workspace window (Windows)
 
 One window on the right of the screen where the tools come up while Claude works, live and
