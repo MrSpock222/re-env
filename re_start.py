@@ -25,6 +25,7 @@ analysis in ARTEX (artex-claude) and stays in the middle while it runs.
                       are approved automatically, the rest waits for you in the ARTEX
                       console (Approvals); --no-auto-approve = you approve every host
       --no-watch      start the task and exit
+      --complete ID   mark task ID done by hand (e.g. a paused one); every result stays
       --no-history    do not reuse earlier runs. By default a new task builds on the
                       earlier ARTEX tasks of the same file (same SHA-256) or of another
                       version of the same program (same file name without version
@@ -844,7 +845,16 @@ def main() -> int:
     ap.add_argument("--no-browser", action="store_true", help="do not open the ARTEX console in the browser")
     ap.add_argument("--no-history", action="store_true", help="do not build on earlier runs of this program")
     ap.add_argument("--watch", metavar="TASK_ID")
+    ap.add_argument("--complete", metavar="TASK_ID", help="mark a task done by hand (e.g. a paused one); results stay")
     a = ap.parse_args()
+    if a.complete:
+        try:
+            api(client(), "POST", f"/api/tasks/{a.complete}/control", {"action": "complete"})
+        except Exception as e:  # noqa: BLE001
+            say(f"task {a.complete} not completed: {e}")
+            return 1
+        say(f"task {a.complete} is done now; its findings, facts, files and report stay")
+        return 0
     if not preflight():
         say("the suite is not ready (see !! above)")
         return 1

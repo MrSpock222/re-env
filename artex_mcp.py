@@ -188,9 +188,10 @@ def add_scope(task_id: str, value: str, reason: str = "") -> str:
 
 @mcp.tool()
 def control_task(task_id: str, action: str) -> str:
-    """Pauses or resumes a task. action: pause | resume."""
-    if action not in ("pause", "resume"):
-        return "action must be pause or resume"
+    """Pauses, resumes or completes a task. action: pause | resume | complete (marks the task
+    done by hand, e.g. a paused one; every result stays; only when the user asked for it)."""
+    if action not in ("pause", "resume", "complete"):
+        return "action must be pause, resume or complete"
     return _out(api("POST", f"/api/tasks/{task_id}/control", {"action": action}))
 
 
