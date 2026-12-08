@@ -14,17 +14,24 @@
 # launchers on the desktop:
 #   "Ghidra Live (Claude).command"   Ghidra window that Claude drives over MCP (live mode)
 #   "Claude RE-Protokoll.command"    live log of every re-tools call
-# Usage: bash install-macos.sh [--no-gui] [--force]
+# Usage: bash install-macos.sh [--no-gui] [--force] [--update]
+#   --update brings an existing install to the latest releases (update-macos.sh calls it):
+#   Homebrew packages, Ghidra (checked against the SHA-256 in its release notes), the Python
+#   tools within their major version (a smoke test of re-tools decides, else the pinned set
+#   stays), capa rules matching the installed capa, DIE and ImHex, r2mcp. Versions are
+#   recorded in ~/re-env/versions.txt. The skill stays pinned to skill-manifest.txt.
 set -euo pipefail
 
 ROOT="${RE_ENV_HOME:-$HOME/re-env}"
 GHIDRA_TAG="Ghidra_12.2_build"
 GHIDRA_SHA="2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67"
 CAPA_RULES_TAG="v10.0.0"   # matches flare-capa in requirements.txt
+# Commit of the reviewed skill version (v2.2.10); skill-manifest.txt holds its file hashes.
+SKILL_REF="c0bc5ddbca265ce82b13404fd21d91f621ee1fc7"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-GUI=1; FORCE=0
+GUI=1; FORCE=0; UPDATE=0
 for a in "$@"; do
-  case "$a" in --no-gui) GUI=0 ;; --force) FORCE=1 ;; *) echo "unknown option $a"; exit 2 ;; esac
+  case "$a" in --no-gui) GUI=0 ;; --force) FORCE=1 ;; --update) UPDATE=1 ;; *) echo "unknown option $a"; exit 2 ;; esac
 done
 
 ARCH="$(uname -m)"   # arm64 or x86_64
@@ -41,6 +48,35 @@ asset_url() {  # repo tag(or "latest") regex
     | python3 -c 'import sys,json,re
 for a in json.load(sys.stdin)["assets"]:
     if re.search(sys.argv[1], a["name"], re.I): print(a["browser_download_url"]); break' "$3"
+}
+
+# Latest release of a repo as "tag<TAB>sha256", the SHA-256 taken from the release notes
+# (Ghidra publishes it there; empty for other projects).
+latest_release() {  # repo
+  curl -fsSL -H 'User-Agent: re-env-installer' "https://api.github.com/repos/$1/releases/latest" \
+    | python3 -c 'import sys,json,re
+r=json.load(sys.stdin); m=re.search(r"SHA-256:\s*`?([0-9a-fA-F]{64})", r.get("body") or "")
+print(r["tag_name"] + "\t" + (m.group(1).lower() if m else ""))'
+}
+
+# versions.txt: name=version of everything installed from a moving release.
+VERSIONS="$ROOT/versions.txt"
+ver_get() {  # name
+  if [ -f "$VERSIONS" ]; then sed -n "s/^$1=//p" "$VERSIONS" | head -1; fi
+}
+ver_set() {  # name value
+  local tmp; tmp="$(mktemp)"
+  { if [ -f "$VERSIONS" ]; then grep -v "^$1=" "$VERSIONS" || true; fi; echo "$1=$2"; } | sort > "$tmp"
+  mv "$tmp" "$VERSIONS"
+}
+
+# Whether an app needs (re)installing; sets APP_TAG to the latest release tag when known.
+want_app() {  # name check-path repo
+  APP_TAG=""
+  if [ ! -e "$2" ] || [ "$FORCE" = 1 ]; then return 0; fi
+  [ "$UPDATE" = 1 ] || return 1
+  APP_TAG="$(latest_release "$3" | cut -f1 || true)"
+  [ -n "$APP_TAG" ] && [ "$APP_TAG" != "$(ver_get "$1")" ]
 }
 
 # Make an app double-clickable: no quarantine flag, and a fresh LaunchServices record.
@@ -82,11 +118,15 @@ if ! command -v brew >/dev/null; then
   exit 1
 fi
 mkdir -p "$ROOT" "$ROOT/apps" "$ROOT/ghidra-projects" "$ROOT/ghidra-live"
-cp "$HERE/re_mcp.py" "$HERE/ghidra_mcp.py" "$HERE/re-focus.sh" "$HERE/requirements.txt" "$ROOT/"
+cp "$HERE/re_mcp.py" "$HERE/ghidra_mcp.py" "$HERE/mcp_check.py" "$HERE/re-focus.sh" "$HERE/requirements.txt" "$ROOT/"
 chmod +x "$ROOT/re-focus.sh"
 
 say "Homebrew packages"
 brew install uv radare2 yara binwalk upx
+if [ "$UPDATE" = 1 ]; then
+  brew update --quiet || warn "brew update failed"
+  brew upgrade uv radare2 yara binwalk upx || warn "brew upgrade failed"
+fi
 
 # --- JDK 25 ----------------------------------------------------------------------
 JDK="$(/usr/libexec/java_home -F -v 25 2>/dev/null || true)"   # -F: no fallback to other versions
@@ -104,14 +144,39 @@ say "JDK: $JDK"
 
 # --- Ghidra ------------------------------------------------------------------------
 G="$ROOT/ghidra"
-if [ ! -x "$G/support/analyzeHeadless" ] || [ "$FORCE" = 1 ]; then
+HAVE_G=0; [ -x "$G/support/analyzeHeadless" ] && HAVE_G=1
+if [ "$HAVE_G" = 1 ] && [ -z "$(ver_get ghidra)" ]; then ver_set ghidra "$GHIDRA_TAG"; fi   # install from before versions.txt
+NEW_G=0
+if [ "$UPDATE" = 1 ]; then
+  # Take the latest release only with the SHA-256 that its release notes publish.
+  if REL="$(latest_release NationalSecurityAgency/ghidra)"; then
+    T="$(printf '%s' "$REL" | cut -f1)"; S="$(printf '%s' "$REL" | cut -f2)"
+    if [ -z "$S" ]; then
+      warn "no SHA-256 in the notes of $T: Ghidra stays at $(ver_get ghidra)"
+    elif [ "$T" != "$(ver_get ghidra)" ]; then
+      if pgrep -f "pyghidra-mcp|$G/" >/dev/null 2>&1; then
+        warn "Ghidra $T is out, but Ghidra or pyghidra-mcp is running (Claude Code, Ghidra Live): next run"
+      else
+        GHIDRA_TAG="$T"; GHIDRA_SHA="$S"; NEW_G=1
+      fi
+    fi
+  else
+    warn "Ghidra release check failed"
+  fi
+fi
+if [ "$HAVE_G" = 0 ] || [ "$FORCE" = 1 ] || [ "$NEW_G" = 1 ]; then
   URL="$(asset_url NationalSecurityAgency/ghidra "$GHIDRA_TAG" '\.zip$')"
   say "download $URL"
   curl -fL -o /tmp/ghidra.zip "$URL"
   echo "$GHIDRA_SHA  /tmp/ghidra.zip" | shasum -a 256 -c -
-  rm -rf "$G" /tmp/ghidra-unzip && mkdir -p /tmp/ghidra-unzip
-  unzip -q /tmp/ghidra.zip -d /tmp/ghidra-unzip && mv /tmp/ghidra-unzip/ghidra_* "$G"
+  rm -rf "$G.new" "$G.old" /tmp/ghidra-unzip && mkdir -p /tmp/ghidra-unzip
+  unzip -q /tmp/ghidra.zip -d /tmp/ghidra-unzip && mv /tmp/ghidra-unzip/ghidra_* "$G.new"
+  # The new copy replaces the old one only when it is complete.
+  if [ -d "$G" ]; then mv "$G" "$G.old"; fi
+  mv "$G.new" "$G" && rm -rf "$G.old"
   rm -rf /tmp/ghidra.zip /tmp/ghidra-unzip
+  ver_set ghidra "$GHIDRA_TAG"
+  say "Ghidra $GHIDRA_TAG installed"
 fi
 sed -i '' "s|^JAVA_HOME_OVERRIDE=.*|JAVA_HOME_OVERRIDE=$JDK|" "$G/support/launch.properties"
 # The release zip ships no macOS decompiler binaries: build them once (needs Xcode CLT).
@@ -129,12 +194,48 @@ say "Ghidra: $G"
 # --- Python tools ----------------------------------------------------------------------
 VENV="$ROOT/venv"
 [ -x "$VENV/bin/python" ] || uv venv --python 3.13 "$VENV"
-uv pip install --python "$VENV/bin/python" -r "$ROOT/requirements.txt"
-if [ ! -d "$ROOT/capa-rules/nursery" ] || [ "$FORCE" = 1 ]; then
+# Starts re_mcp.py and asks it for an MCP initialize answer: proves that the installed
+# packages still fit the server code.
+check_servers() {
+  RE_ENV_HOME="$ROOT" "$VENV/bin/python" -I "$ROOT/mcp_check.py" 180 -- "$VENV/bin/python" "$ROOT/re_mcp.py" \
+    || { warn "re-tools check failed"; return 1; }
+  "$VENV/bin/pyghidra-mcp" --help >/dev/null 2>&1 || { warn "pyghidra-mcp check failed"; return 1; }
+}
+PINNED=1
+if [ "$UPDATE" = 1 ]; then
+  # requirements.txt pins a known-good set. --update takes the newest release within the
+  # same major version (0.x: same minor), because a new major (mcp 2) breaks the servers.
+  "$VENV/bin/python" -I - "$ROOT/requirements.txt" > "$ROOT/requirements-latest.txt" <<'PY'
+import re, sys
+def cap(m):
+    major, minor = int(m.group(2)), int(m.group(3))
+    upper = str(major + 1) if major > 0 else "0.%d" % (minor + 1)
+    return "%s>=%s.%s%s,<%s" % (m.group(1), m.group(2), m.group(3), m.group(4), upper)
+for line in open(sys.argv[1]):
+    sys.stdout.write(re.sub(r"^([A-Za-z0-9_.\-\[\]]+)==(\d+)\.(\d+)([^;\s#]*)", cap, line))
+PY
+  if ! uv pip install --python "$VENV/bin/python" --upgrade -r "$ROOT/requirements-latest.txt"; then
+    warn "upgrade failed, going back to the pinned set"
+  elif ! check_servers; then
+    warn "newest packages break re-tools or pyghidra-mcp, going back to the pinned set"
+  else
+    PINNED=0
+  fi
+fi
+[ "$PINNED" = 0 ] || uv pip install --python "$VENV/bin/python" -r "$ROOT/requirements.txt"
+if [ "$UPDATE" = 1 ]; then
+  # capa rules and signatures follow the capa version that is installed now.
+  CV="$("$VENV/bin/python" -c 'import capa.version as v; print(v.__version__)' 2>/dev/null || true)"
+  if [ -n "$CV" ]; then CAPA_RULES_TAG="v$CV"; fi
+fi
+CAPA_CHANGED=0
+if [ "$UPDATE" = 1 ] && [ "$(ver_get capa-rules)" != "$CAPA_RULES_TAG" ]; then CAPA_CHANGED=1; fi
+if [ ! -d "$ROOT/capa-rules/nursery" ] || [ "$FORCE" = 1 ] || [ "$CAPA_CHANGED" = 1 ]; then
   rm -rf /tmp/capa-rules-unzip
   if curl -fL -o /tmp/capa-rules.zip "https://github.com/mandiant/capa-rules/archive/refs/tags/$CAPA_RULES_TAG.zip" \
      && unzip_to /tmp/capa-rules.zip /tmp/capa-rules-unzip; then
     rm -rf "$ROOT/capa-rules" && mv /tmp/capa-rules-unzip/capa-rules-* "$ROOT/capa-rules"
+    ver_set capa-rules "$CAPA_RULES_TAG"
   else
     warn "capa rules skipped (download or unpack failed)"
   fi
@@ -142,7 +243,7 @@ if [ ! -d "$ROOT/capa-rules/nursery" ] || [ "$FORCE" = 1 ]; then
 fi
 
 # capa FLIRT signatures (library detection) from the capa source archive of the same tag
-if ! ls "$ROOT"/capa-sigs/*.sig >/dev/null 2>&1 || [ "$FORCE" = 1 ]; then
+if ! ls "$ROOT"/capa-sigs/*.sig >/dev/null 2>&1 || [ "$FORCE" = 1 ] || [ "$CAPA_CHANGED" = 1 ]; then
   rm -rf /tmp/capa-src && mkdir -p /tmp/capa-src
   if curl -fL -o /tmp/capa-src.zip "https://github.com/mandiant/capa/archive/refs/tags/$CAPA_RULES_TAG.zip" \
      && unzip_to /tmp/capa-src.zip /tmp/capa-src && ls -d /tmp/capa-src/capa-*/sigs >/dev/null 2>&1; then
@@ -155,8 +256,8 @@ fi
 
 # --- Skill "reverse-engineering" (EncidXVII, Apache-2.0), pinned to reviewed file hashes ------
 SKILL_DIR="$HOME/.claude/skills/reverse-engineering"
-if [ ! -f "$SKILL_DIR/SKILL.md" ] || [ "$FORCE" = 1 ]; then
-  BASE=https://raw.githubusercontent.com/encidxvii/claude-reverse-engineering-skill/main/skills/reverse-engineering
+if [ ! -f "$SKILL_DIR/SKILL.md" ] || [ "$FORCE" = 1 ] || { [ "$UPDATE" = 1 ] && [ "$(ver_get skill)" != "$SKILL_REF" ]; }; then
+  BASE="https://raw.githubusercontent.com/encidxvii/claude-reverse-engineering-skill/$SKILL_REF/skills/reverse-engineering"
   rm -rf /tmp/re-skill && mkdir -p /tmp/re-skill
   ok=1
   while read -r _ f; do
@@ -165,6 +266,7 @@ if [ ! -f "$SKILL_DIR/SKILL.md" ] || [ "$FORCE" = 1 ]; then
   done < "$HERE/skill-manifest.txt"
   if [ "$ok" = 1 ] && (cd /tmp/re-skill && shasum -a 256 -c -s "$HERE/skill-manifest.txt"); then
     rm -rf "$SKILL_DIR" && mkdir -p "$(dirname "$SKILL_DIR")" && mv /tmp/re-skill "$SKILL_DIR"
+    ver_set skill "$SKILL_REF"
     say "skill reverse-engineering -> $SKILL_DIR"
   else
     warn "skill files missing or changed upstream, skill skipped"
@@ -177,9 +279,10 @@ fi
 # Gatekeeper). Downloaded with curl, they carry no quarantine flag.
 if [ "$GUI" = 1 ]; then
   DIE_APP="$ROOT/apps/die.app"
-  if [ ! -x "$DIE_APP/Contents/MacOS/diec" ] || [ "$FORCE" = 1 ]; then
+  if want_app die "$DIE_APP/Contents/MacOS/diec" horsicq/DIE-engine; then
     DMG="$(asset_url horsicq/DIE-engine latest "mac_${ARCH}.*\\.dmg\$" || true)"
     if [ -n "$DMG" ] && install_dmg_app "$DMG" "$DIE_APP"; then
+      ver_set die "${APP_TAG:-$(latest_release horsicq/DIE-engine | cut -f1 || true)}"
       say "Detect It Easy app -> $DIE_APP"
     else
       warn "Detect It Easy app skipped (re-tools then has no DIE scan on Apple Silicon)"
@@ -188,16 +291,19 @@ if [ "$GUI" = 1 ]; then
     register_app "$DIE_APP"   # repairs a copy made by older versions of this script
   fi
   IMHEX_APP="$ROOT/apps/ImHex.app"
-  if [ ! -d "$IMHEX_APP" ] || [ "$FORCE" = 1 ]; then
+  if want_app imhex "$IMHEX_APP" WerWolv/ImHex; then
     DMG="$(asset_url WerWolv/ImHex latest "macOS-${ARCH}\\.dmg\$" || true)"
     if [ -n "$DMG" ] && install_dmg_app "$DMG" "$IMHEX_APP"; then
+      ver_set imhex "${APP_TAG:-$(latest_release WerWolv/ImHex | cut -f1 || true)}"
       say "ImHex app -> $IMHEX_APP"
     else
       warn "ImHex skipped"
     fi
   fi
 fi
-command -v r2mcp >/dev/null || r2pm -Uci r2mcp || warn "r2mcp skipped (radare2 MCP server)"
+if [ "$UPDATE" = 1 ] || ! command -v r2mcp >/dev/null; then
+  r2pm -Uci r2mcp || warn "r2mcp skipped (radare2 MCP server)"
+fi
 
 # --- Claude Code MCP servers -------------------------------------------------------------
 add_mcp() {  # name keep-if-contains args...

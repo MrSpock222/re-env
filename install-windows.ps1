@@ -13,14 +13,21 @@
     "Ghidra Live (Claude).cmd"   Ghidra window that Claude drives over MCP (live mode)
     "Claude RE-Protokoll.cmd"    live log of every re-tools call
 
+  -Update brings an existing install to the latest releases (update-windows.ps1 calls it):
+  Ghidra (checked against the SHA-256 in its release notes), the Python tools, capa rules
+  matching the installed capa, and the GUI tools. Versions are recorded in versions.txt.
+  The skill stays pinned to the reviewed hashes in skill-manifest.txt.
+
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File install-windows.ps1
   powershell -ExecutionPolicy Bypass -File install-windows.ps1 -SkipGui -Force
+  powershell -ExecutionPolicy Bypass -File install-windows.ps1 -Update
 #>
 param(
   [string]$Root = "$HOME\re-env",
   [switch]$SkipGui,
-  [switch]$Force
+  [switch]$Force,
+  [switch]$Update
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is very slow with progress bars
@@ -29,6 +36,8 @@ $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is very slow with
 $GhidraTag = 'Ghidra_12.2_build'
 $GhidraSha = '2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67'
 $CapaRulesTag = 'v10.0.0'   # matches flare-capa in requirements.txt
+# Commit of the reviewed skill version (v2.2.10); skill-manifest.txt holds its file hashes.
+$SkillRef = 'c0bc5ddbca265ce82b13404fd21d91f621ee1fc7'
 $Here = $PSScriptRoot
 
 # UTF-8 without BOM: keeps non-ASCII user names intact (Windows PowerShell 5.1 would add a BOM).
@@ -69,31 +78,84 @@ function Expand-Zip([string]$Zip, [string]$Dest) {
   if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
 }
 
-# Installs one optional portable tool; a failure only warns.
-function Install-Portable([string]$Name, [string]$Check, [scriptblock]$GetUrl) {
+# Replaces $Dest with the freshly unpacked $New. A folder whose files are in use (a running
+# tool) cannot be renamed on Windows: then the old version stays and $New is removed.
+function Switch-Dir([string]$New, [string]$Dest) {
+  $old = "$Dest.old"
+  if (Test-Path $old) { Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue }
+  if (Test-Path $Dest) {
+    try { Rename-Item $Dest (Split-Path $old -Leaf) -ErrorAction Stop }
+    catch {
+      Remove-Item $New -Recurse -Force -ErrorAction SilentlyContinue
+      throw "$(Split-Path $Dest -Leaf) is in use (close it and run the update again)"
+    }
+  }
+  Rename-Item $New (Split-Path $Dest -Leaf)
+  if (Test-Path $old) { Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+# versions.txt: name=version of everything installed from a moving release.
+$VersionsFile = Join-Path $Root 'versions.txt'
+$Versions = @{}
+function Read-Versions {
+  if (Test-Path $VersionsFile) {
+    foreach ($l in Get-Content $VersionsFile) { if ($l -match '^([^=]+)=(.*)$') { $Versions[$Matches[1]] = $Matches[2] } }
+  }
+}
+function Set-Version([string]$Name, [string]$Value) {
+  $Versions[$Name] = $Value
+  $text = ($Versions.Keys | Sort-Object | ForEach-Object { "$_=$($Versions[$_])" }) -join "`n"
+  Write-Utf8 $VersionsFile "$text`n"
+}
+
+# Installs one optional portable tool; a failure only warns. With -Update an installed tool
+# is replaced when its latest release differs from the recorded one.
+function Install-Portable([string]$Name, [string]$Check, [string]$Repo, [string]$Pattern, [string]$Url) {
   $dest = Join-Path $Root $Name
-  if ((Test-Path (Join-Path $dest $Check)) -and -not $Force) { Say "$Name already there"; return }
+  $present = Test-Path (Join-Path $dest $Check)
+  if ($present -and -not $Force -and -not $Update) { Say "$Name already there"; return }
   try {
-    $url = & $GetUrl
+    if ($Repo) {
+      $rel = Get-Release $Repo ''
+      $ver = $rel.tag_name
+      $Url = Get-AssetUrl $rel $Pattern
+    } else {
+      # Sysinternals has no release tags: its Last-Modified header stands in for one.
+      $ver = (Invoke-WebRequest -Uri $Url -Method Head -UseBasicParsing).Headers['Last-Modified'] -join ''
+    }
+    if ($present -and -not $Force -and $Versions[$Name] -eq $ver) { Say "$Name $ver is current"; return }
     $zip = Join-Path $env:TEMP "$Name.zip"
-    Save-File $url $zip
-    Expand-Zip $zip $dest
+    Save-File $Url $zip
+    Expand-Zip $zip "$dest.new"
     Remove-Item $zip -Force
-    Say "$Name -> $dest"
+    Switch-Dir "$dest.new" $dest
+    Set-Version $Name $ver
+    Say "$Name $ver -> $dest"
   } catch { Warn "$Name skipped: $($_.Exception.Message)" }
 }
 
 New-Item -ItemType Directory -Force -Path $Root | Out-Null
-Copy-Item (Join-Path $Here 're_mcp.py'), (Join-Path $Here 'requirements.txt'), (Join-Path $Here 'skill-manifest.txt') $Root -Force
+Read-Versions
+Copy-Item (Join-Path $Here 're_mcp.py'), (Join-Path $Here 'mcp_check.py'), (Join-Path $Here 'requirements.txt'), (Join-Path $Here 'skill-manifest.txt') $Root -Force
 
 # --- uv (Python manager) ------------------------------------------------------
-if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
+# winget does not always put uv on the PATH of other processes (a scheduled task found none),
+# so look in the places the two installers use.
+function Find-Uv {
+  $c = Get-Command uv -ErrorAction SilentlyContinue
+  if ($c) { return $c.Source }
+  $dirs = @("$HOME\.local\bin", "$env:LOCALAPPDATA\Microsoft\WinGet\Links") +
+    @(Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\astral-sh.uv_*" -Directory -ErrorAction SilentlyContinue | ForEach-Object FullName)
+  foreach ($d in $dirs) { if (Test-Path "$d\uv.exe") { $env:Path = "$d;$env:Path"; return "$d\uv.exe" } }
+  $null
+}
+if (-not (Find-Uv)) {
   if (Get-Command winget -ErrorAction SilentlyContinue) {
     winget install --id astral-sh.uv -e --accept-source-agreements --accept-package-agreements --silent
   } else {
     Invoke-RestMethod https://astral.sh/uv/install.ps1 | Invoke-Expression
   }
-  $env:Path = "$HOME\.local\bin;$env:LOCALAPPDATA\Microsoft\WinGet\Links;$env:Path"
+  if (-not (Find-Uv)) { throw 'uv not found after installing it' }
 }
 
 # --- JDK 25 --------------------------------------------------------------------
@@ -113,14 +175,29 @@ Say "JDK: $Jdk"
 
 # --- Ghidra ----------------------------------------------------------------------
 $Ghidra = Join-Path $Root 'ghidra'
-if (-not (Test-Path "$Ghidra\support\analyzeHeadless.bat") -or $Force) {
-  $url = Get-AssetUrl (Get-Release 'NationalSecurityAgency/ghidra' $GhidraTag) '\.zip$'
+$haveGhidra = Test-Path "$Ghidra\support\analyzeHeadless.bat"
+if ($haveGhidra -and -not $Versions['ghidra']) { Set-Version 'ghidra' $GhidraTag }   # install from before versions.txt
+$ghidraRel = $null
+if ($Update) {
+  # Take the latest release only with the SHA-256 that its release notes publish.
+  try {
+    $r = Get-Release 'NationalSecurityAgency/ghidra' ''
+    if ($r.body -match 'SHA-256:\s*`?([0-9a-fA-F]{64})') {
+      if ($r.tag_name -ne $Versions['ghidra']) { $ghidraRel = $r; $GhidraTag = $r.tag_name; $GhidraSha = $Matches[1].ToLower() }
+    } else { Warn "no SHA-256 in the notes of $($r.tag_name): Ghidra stays at $($Versions['ghidra'])" }
+  } catch { Warn "Ghidra release check failed: $($_.Exception.Message)" }
+}
+if (-not $haveGhidra -or $Force -or $ghidraRel) {
+  if (-not $ghidraRel) { $ghidraRel = Get-Release 'NationalSecurityAgency/ghidra' $GhidraTag }
+  $url = Get-AssetUrl $ghidraRel '\.zip$'
   $zip = Join-Path $env:TEMP 'ghidra.zip'
   Save-File $url $zip
   $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-  if ($sha -ne $GhidraSha) { throw "Ghidra checksum mismatch: $sha" }
-  Expand-Zip $zip $Ghidra
+  if ($sha -ne $GhidraSha) { Remove-Item $zip -Force; throw "Ghidra checksum mismatch: $sha" }
+  Expand-Zip $zip "$Ghidra.new"
   Remove-Item $zip -Force
+  try { Switch-Dir "$Ghidra.new" $Ghidra; Set-Version 'ghidra' $GhidraTag; Say "Ghidra $GhidraTag installed" }
+  catch { if (-not $haveGhidra) { throw }; Warn "Ghidra update skipped: $($_.Exception.Message)" }
 }
 $lp = "$Ghidra\support\launch.properties"
 $props = (Get-Content $lp) -replace '^JAVA_HOME_OVERRIDE=.*', "JAVA_HOME_OVERRIDE=$($Jdk -replace '\\','/')"
@@ -131,22 +208,67 @@ Say "Ghidra: $Ghidra"
 $Venv = Join-Path $Root 'venv'
 $Py = "$Venv\Scripts\python.exe"
 if (-not (Test-Path $Py)) { uv venv --python 3.13 $Venv }
-uv pip install --python $Py -r "$Root\requirements.txt"
-if ($LASTEXITCODE -ne 0) { throw 'pip install failed' }
+# Starts re_mcp.py and asks it for an MCP initialize answer: proves that the installed
+# packages still fit the server code.
+function Test-ReTools {
+  # Done in Python: the stdin of a process started from Windows PowerShell 5.1 begins with a
+  # BOM, which the server rejects. The first start after an upgrade is slow (bytecode
+  # compile, virus scan of the new files), hence the long timeout.
+  $ErrorActionPreference = 'Continue'
+  $env:RE_ENV_HOME = $Root
+  $msg = & $Py -I "$Root\mcp_check.py" 180 -- $Py "$Root\re_mcp.py" 2>&1
+  $ok = $LASTEXITCODE -eq 0
+  if (-not $ok) { Warn "re-tools check: $msg" }
+  & "$Venv\Scripts\pyghidra-mcp.exe" --help *> $null
+  if ($LASTEXITCODE -ne 0) { Warn 'pyghidra-mcp check: --help failed'; $ok = $false }
+  $ok
+}
+
+$pinned = $true
+if ($Update) {
+  # requirements.txt pins a known-good set. -Update takes the newest release within the
+  # same major version (0.x: same minor), because a new major (mcp 2) breaks the servers.
+  $latest = Join-Path $Root 'requirements-latest.txt'
+  $cap = [Text.RegularExpressions.MatchEvaluator] {
+    param($m)
+    $maj = [int]$m.Groups[2].Value; $min = [int]$m.Groups[3].Value
+    $upper = if ($maj -gt 0) { "$($maj + 1)" } else { "0.$($min + 1)" }
+    "$($m.Groups[1].Value)>=$($m.Groups[2].Value).$($m.Groups[3].Value)$($m.Groups[4].Value),<$upper"
+  }
+  $lines = Get-Content "$Root\requirements.txt" | ForEach-Object {
+    [regex]::Replace($_, '^([A-Za-z0-9_.\-\[\]]+)==(\d+)\.(\d+)([^;\s#]*)', $cap)
+  }
+  Write-Utf8 $latest (($lines -join "`n") + "`n")
+  uv pip install --python $Py --upgrade -r $latest
+  if ($LASTEXITCODE -ne 0) { Warn 'upgrade failed, going back to the pinned set' }
+  elseif (-not (Test-ReTools)) { Warn 'newest packages break re-tools or pyghidra-mcp, going back to the pinned set' }
+  else { $pinned = $false }
+}
+if ($pinned) {
+  uv pip install --python $Py -r "$Root\requirements.txt"
+  if ($LASTEXITCODE -ne 0) { throw 'pip install failed' }
+}
+if ($Update) {
+  # capa rules and signatures follow the capa version that is installed now.
+  $capaVer = & $Py -c "import capa.version as v; print(v.__version__)" 2>$null
+  if ($LASTEXITCODE -eq 0 -and $capaVer) { $CapaRulesTag = "v$("$capaVer".Trim())" }
+}
 
 # capa rules (YAML, matched to the capa version)
 $Rules = Join-Path $Root 'capa-rules'
-if (-not (Test-Path "$Rules\nursery") -or $Force) {
+$capaChanged = $Update -and $Versions['capa-rules'] -ne $CapaRulesTag
+if (-not (Test-Path "$Rules\nursery") -or $Force -or $capaChanged) {
   $zip = Join-Path $env:TEMP 'capa-rules.zip'
   try { Save-File "https://github.com/mandiant/capa-rules/archive/refs/tags/$CapaRulesTag.zip" $zip }
   catch { Save-File (Get-Release 'mandiant/capa-rules' '').zipball_url $zip }
   Expand-Zip $zip $Rules
   Remove-Item $zip -Force
+  Set-Version 'capa-rules' $CapaRulesTag
 }
 
 # capa FLIRT signatures (library detection) from the capa source archive of the same tag
 $Sigs = Join-Path $Root 'capa-sigs'
-if (-not (Test-Path "$Sigs\*.sig") -or $Force) {
+if (-not (Test-Path "$Sigs\*.sig") -or $Force -or $capaChanged) {
   try {
     $zip = Join-Path $env:TEMP 'capa-src.zip'
     Save-File "https://github.com/mandiant/capa/archive/refs/tags/$CapaRulesTag.zip" $zip
@@ -160,8 +282,8 @@ if (-not (Test-Path "$Sigs\*.sig") -or $Force) {
 
 # --- Skill "reverse-engineering" (EncidXVII, Apache-2.0), pinned to reviewed file hashes --
 $SkillDir = "$HOME\.claude\skills\reverse-engineering"
-if (-not (Test-Path "$SkillDir\SKILL.md") -or $Force) {
-  $base = 'https://raw.githubusercontent.com/encidxvii/claude-reverse-engineering-skill/main/skills/reverse-engineering'
+if (-not (Test-Path "$SkillDir\SKILL.md") -or $Force -or ($Update -and $Versions['skill'] -ne $SkillRef)) {
+  $base = "https://raw.githubusercontent.com/encidxvii/claude-reverse-engineering-skill/$SkillRef/skills/reverse-engineering"
   New-Item -ItemType Directory -Force -Path (Split-Path $SkillDir) | Out-Null
   $stage = Join-Path (Split-Path $SkillDir) '.tmp-re-skill'   # same drive as $SkillDir
   if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
@@ -176,6 +298,7 @@ if (-not (Test-Path "$SkillDir\SKILL.md") -or $Force) {
   if ($ok) {
     if (Test-Path $SkillDir) { Remove-Item $SkillDir -Recurse -Force }
     Move-Item $stage $SkillDir
+    Set-Version 'skill' $SkillRef
     Say "skill reverse-engineering -> $SkillDir"
   } else {
     Warn 'skill files missing or changed upstream, skill skipped'
@@ -185,12 +308,13 @@ if (-not (Test-Path "$SkillDir\SKILL.md") -or $Force) {
 
 # --- GUI and dynamic-analysis tools ----------------------------------------------
 if (-not $SkipGui) {
-  Install-Portable 'die' 'die.exe' { Get-AssetUrl (Get-Release 'horsicq/DIE-engine' '') '(?i)win64_portable.*\.zip$' }
-  Install-Portable 'x64dbg' 'release\x64\x64dbg.exe' { Get-AssetUrl (Get-Release 'x64dbg/x64dbg' '') '(?i)snapshot.*\.zip$' }
-  Install-Portable 'radare2' 'bin\radare2.exe' { Get-AssetUrl (Get-Release 'radareorg/radare2' '') '(?i)w64\.zip$' }
-  Install-Portable 'imhex' 'imhex-gui.exe' { Get-AssetUrl (Get-Release 'WerWolv/ImHex' '') '(?i)windows.*portable.*x86_64.*\.zip$' }
-  Install-Portable 'procmon' 'Procmon64.exe' { 'https://download.sysinternals.com/files/ProcessMonitor.zip' }
-  Install-Portable 'procexp' 'procexp64.exe' { 'https://download.sysinternals.com/files/ProcessExplorer.zip' }
+  # DIE 4 names its zip die_win64_<ver>.zip; 3.x used die_win64_portable_<ver>.zip.
+  Install-Portable 'die' 'die.exe' 'horsicq/DIE-engine' '(?i)^die_win64_(portable_)?[\d.]+(_x64)?\.zip$'
+  Install-Portable 'x64dbg' 'release\x64\x64dbg.exe' 'x64dbg/x64dbg' '(?i)snapshot.*\.zip$'
+  Install-Portable 'radare2' 'bin\radare2.exe' 'radareorg/radare2' '(?i)^radare2-[\d.]+-w64\.zip$'   # not r2blob (one binary) or arm64
+  Install-Portable 'imhex' 'imhex-gui.exe' 'WerWolv/ImHex' '(?i)windows.*portable.*x86_64.*\.zip$'
+  Install-Portable 'procmon' 'Procmon64.exe' '' '' 'https://download.sysinternals.com/files/ProcessMonitor.zip'
+  Install-Portable 'procexp' 'procexp64.exe' '' '' 'https://download.sysinternals.com/files/ProcessExplorer.zip'
 }
 
 # --- Claude Code MCP servers -----------------------------------------------------
