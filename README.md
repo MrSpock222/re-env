@@ -205,12 +205,27 @@ Resize or move it as you like; it is not moved again.
 - `show_window` opens a tool on request: `die`, `imhex`, `x64dbg`, `x32dbg`, `procmon`,
   `procexp`, `explorer` in the sandbox, `ghidra` and `log` on the host. Opens the workspace
   if needed.
-- The sandbox has no network, no printer, microphone or camera. Only the tool folders of
+- Network is decided per step. The sandbox starts without network. A step that needs it
+  (`show_window(..., network=True)` or `workspace.py show TOOL FILE --network`) gets it only
+  for files on the trusted list, which only you fill, with your own files:
+  `python ~/re-env/workspace.py trust FILE` (`untrust` removes one). Windows Sandbox cannot
+  switch network while running, so the sandbox restarts (the open tools close), and starting
+  with network clears the files copied in earlier: an unknown sample never meets the
+  network. It goes offline again by itself: at once when an untrusted file comes in, and
+  with the next step without network once 30 minutes have passed since the last network
+  step (`RE_ENV_WS_NET_MINUTES`). By hand: `workspace.py net on|off`; `status` shows it.
+- Ghidra Live runs on the host, not in the sandbox, on purpose: Claude drives it over MCP
+  (port 8765), which the offline sandbox cannot reach, and it never runs the target.
+- No printer, microphone or camera in the sandbox. Only the tool folders of
   `~/re-env` are mapped in, read-only, plus `~/re-env/workspace/share` (commands from the
   host and the copied files in `targets`). The tools are copied into the sandbox on first
   use, which takes a few seconds. Closing the window discards everything inside it.
 - Needs the Windows feature **Windows Sandbox** (Windows Pro or Enterprise). Turn the hook
   off with `~/re-env/focus-off`, like on macOS.
+
+Ghidra Live and pyghidra-mcp both open the Live project at start; at the same moment that
+ended in "Project is Locked" and a GUI without a project. The installers patch the installed
+pyghidra-mcp (`patch_pyghidra_gui.py`, again after every update) so Ghidra opens it first.
 
 macOS has no Windows Sandbox: there the tools come to the front through `re-focus.sh`
 (next section), and `workspace.py show die|imhex FILE` also places the tool on the right

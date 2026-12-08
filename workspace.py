@@ -1,23 +1,36 @@
 """re-env workspace window: one place on the right of the screen where the analysis tools
 come up while Claude works, live and interactive.
 
-Windows: a Windows Sandbox window (no network, re-env tools mapped read-only), docked on
+Windows: a Windows Sandbox window (re-env tools mapped read-only), docked on
 the right half of the screen the first time it opens; resize or move it as you like
 afterwards. When Claude uses a tool on a file, the file is copied into the sandbox and
 the matching GUI tool (Detect It Easy, ImHex, ...) opens with it, maximized and in front
 inside the sandbox. Ghidra Live runs on the host (Claude drives it over MCP); it is placed
 over the sandbox window, in the same spot, and brought to the front when Claude uses it.
 
+Network (Windows): the sandbox starts without network. It gets network only when a call
+asks for it (--network, or show_window(network=True)) and the file it opens is on the
+trusted list (files the user owns, added with `trust` by the user). Windows Sandbox cannot
+switch network while running, so switching restarts it, and starting with network clears
+the files copied in earlier: an untrusted file never meets the network. Network goes off
+again by itself: a call with an untrusted file restarts the sandbox without it, and so does
+the next call without --network once NET_MINUTES have passed since the last network call.
+
 macOS: there is no Windows Sandbox. The same tools (Detect It Easy, ImHex, Ghidra Live)
 open in front through re-focus.sh and are placed on the right half of the screen.
 
-  python workspace.py start                 open the workspace (Windows: the sandbox)
-  python workspace.py show TOOL [FILE]      bring TOOL to the front, with FILE
+  python workspace.py start [--network]     open the workspace (Windows: the sandbox)
+  python workspace.py show TOOL [FILE] [--network]
+                                            bring TOOL to the front, with FILE
                                             TOOL: die, imhex, x64dbg, x32dbg, procmon, procexp,
                                                   explorer (sandbox), ghidra, log (host)
   python workspace.py hook                  called with a tool call as JSON on stdin (Claude
                                             Code hook or the ARTEX launcher): picks the tool
   python workspace.py stop                  close the sandbox
+  python workspace.py net on|off            restart the sandbox with / without network
+  python workspace.py trust FILE            put FILE on the trusted list (the user's own
+                                            files only; the user decides this, not Claude)
+  python workspace.py untrust FILE
   python workspace.py status
 
 Touch ~/re-env/focus-off to turn the automatic part (hook) off.
@@ -44,6 +57,8 @@ SANDBOX_TOOLS = {"die", "imhex", "x64dbg", "x32dbg", "procmon", "procexp", "expl
 # folders below ~/re-env mapped read-only into the sandbox (C:\re-env-ro\<name>)
 SANDBOX_FOLDERS = ["die", "imhex", "x64dbg", "procmon", "procexp"]
 MAX_TARGET = 512 << 20
+TRUSTED = WS / "trusted.json"     # sha256 -> file name: files that may meet the network
+NET_MINUTES = int(os.environ.get("RE_ENV_WS_NET_MINUTES", "30") or 30)
 
 # Claude tool -> workspace tool
 HOOK_MAP = {
@@ -63,6 +78,40 @@ def load_state() -> dict:
 def save_state(st: dict) -> None:
     WS.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps(st), encoding="utf-8")
+
+
+def sha256(path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def load_trusted() -> dict:
+    try:
+        return json.loads(TRUSTED.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def is_trusted(path) -> bool:
+    return sha256(path) in load_trusted()
+
+
+def trust(path: str, on: bool = True) -> str:
+    p = Path(path)
+    if not p.is_file():
+        raise FileNotFoundError(path)
+    t = load_trusted()
+    digest = sha256(p)
+    if on:
+        t[digest] = p.name
+    else:
+        t.pop(digest, None)
+    WS.mkdir(parents=True, exist_ok=True)
+    TRUSTED.write_text(json.dumps(t, indent=1), encoding="utf-8")
+    return f"{p.name} {'is on' if on else 'removed from'} the trusted list ({digest[:12]})"
 
 
 # --------------------------------------------------------------------------- Windows
@@ -134,7 +183,7 @@ if os.name == "nt":
         user32.keybd_event(0x12, 0, 2, 0)
         user32.SetForegroundWindow(h)
 
-    def write_wsb() -> None:
+    def write_wsb(network: bool = False) -> None:
         maps = []
         for name in SANDBOX_FOLDERS:
             src = ROOT / name
@@ -145,7 +194,7 @@ if os.name == "nt":
             f"    <MappedFolder><HostFolder>{h}</HostFolder><SandboxFolder>{s}</SandboxFolder>"
             f"<ReadOnly>{'true' if ro else 'false'}</ReadOnly></MappedFolder>" for h, s, ro in maps)
         WSB.write_text(f"""<Configuration>
-  <Networking>Disable</Networking>
+  <Networking>{'Default' if network else 'Disable'}</Networking>
   <ClipboardRedirection>Enable</ClipboardRedirection>
   <PrinterRedirection>Disable</PrinterRedirection>
   <AudioInput>Disable</AudioInput>
@@ -160,17 +209,19 @@ if os.name == "nt":
 </Configuration>
 """, encoding="utf-8")
 
-    def start() -> str:
+    def start(network: bool = False) -> str:
         h = sandbox_window()
         if h:
             return "workspace already open"
+        if network:
+            shutil.rmtree(TARGETS, ignore_errors=True)   # nothing copied earlier meets the network
         for d in (INBOX, OUTBOX, TARGETS):
             d.mkdir(parents=True, exist_ok=True)
         for f in INBOX.glob("*.json"):
             f.unlink(missing_ok=True)
         (OUTBOX / "status.json").unlink(missing_ok=True)
         shutil.copy2(AGENT, SHARE / "workspace-agent.ps1")
-        write_wsb()
+        write_wsb(network)
         exe = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsSandbox.exe"
         if not exe.exists():
             return "Windows Sandbox is not installed (Windows features: Windows Sandbox)"
@@ -182,13 +233,16 @@ if os.name == "nt":
                 place(h, right_half())
                 st = load_state()
                 st["sandbox"] = int(h)
+                st["network"] = network
+                st["net_until"] = time.time() + NET_MINUTES * 60 if network else 0
                 save_state(st)
                 break
         else:
             return "the sandbox window did not appear"
         for _ in range(180):
             if agent_status().get("status") == "ready":
-                return "workspace open (right half of the screen; the sandbox has no network)"
+                return "workspace open (right half of the screen; " + (
+                    f"with network for {NET_MINUTES} min)" if network else "no network)")
             time.sleep(1)
         return "workspace window open; the agent inside has not reported yet"
 
@@ -196,7 +250,40 @@ if os.name == "nt":
         subprocess.run(["taskkill", "/IM", "WindowsSandboxRemoteSession.exe", "/F"], capture_output=True)
         subprocess.run(["taskkill", "/IM", "WindowsSandboxServer.exe", "/F"], capture_output=True)
         subprocess.run(["taskkill", "/IM", "WindowsSandboxClient.exe", "/F"], capture_output=True)
+        for _ in range(60):
+            if not sandbox_window():
+                break
+            time.sleep(1)
+        st = load_state()
+        st.update(network=False, net_until=0)
+        save_state(st)
         return "workspace closed"
+
+    def sandbox_network() -> bool:
+        return bool(sandbox_window()) and bool(load_state().get("network"))
+
+    def restart(network: bool) -> str:
+        stop()
+        return start(network)
+
+    def net(on: bool) -> str:
+        return restart(on)
+
+    def decide_network(file: str, want: bool):
+        """(network the sandbox must have, or None to keep it as it is; refusal message)."""
+        trusted = is_trusted(file) if file else True
+        if want and not trusted:
+            return None, (f"network refused: {Path(file).name} is not on the trusted list. Only the user "
+                          f"can allow it, for their own files: python workspace.py trust FILE")
+        if want:
+            return True, ""
+        if not sandbox_network():
+            return None, ""
+        if not trusted:
+            return False, ""          # an untrusted file never meets the network
+        if time.time() > load_state().get("net_until", 0):
+            return False, ""          # nobody asked for network for a while
+        return None, ""
 
     def copy_in(path: str) -> str:
         p = Path(path)
@@ -211,7 +298,7 @@ if os.name == "nt":
             shutil.copy2(p, dst)
         return rf"C:\share\targets\{dst.name}"
 
-    def show(tool: str, file: str = "", auto: bool = False) -> str:
+    def show(tool: str, file: str = "", auto: bool = False, network: bool = False) -> str:
         tool = tool.lower()
         if tool in ("ghidra", "log"):
             h = find_window("CodeBrowser", "Ghidra") if tool == "ghidra" else find_window("RE-Protokoll", "re-tools log")
@@ -227,19 +314,33 @@ if os.name == "nt":
             return f"{tool} in front"
         if tool not in SANDBOX_TOOLS:
             return f"unknown tool {tool}"
+        target, refusal = decide_network(file, network)
+        if refusal:
+            return refusal
+        note = ""
         if not sandbox_window():
             if auto:
                 return "workspace is not open (python workspace.py start)"
-            msg = start()
+            msg = start(bool(target))
             if not sandbox_window():
                 return msg
+        elif target is not None and target != sandbox_network():
+            note = (f" (sandbox restarted with network for {NET_MINUTES} min)" if target
+                    else " (sandbox restarted without network)")
+            restart(target)
+            if not sandbox_window():
+                return "the sandbox did not come back" + note
+        if network and sandbox_network():
+            st = load_state()
+            st["net_until"] = time.time() + NET_MINUTES * 60
+            save_state(st)
         inner = copy_in(file) if file else ""
         INBOX.mkdir(parents=True, exist_ok=True)
         tmp = INBOX / f"{time.time_ns()}.tmp"
         tmp.write_text(json.dumps({"tool": tool, "file": inner}), encoding="utf-8")
         tmp.rename(tmp.with_suffix(".json"))
         front(sandbox_window())
-        return f"{tool} in front in the workspace" + (f" with {Path(file).name}" if file else "")
+        return f"{tool} in front in the workspace" + (f" with {Path(file).name}" if file else "") + note
 
     def agent_status() -> dict:
         try:
@@ -249,7 +350,12 @@ if os.name == "nt":
 
     def status() -> str:
         h = sandbox_window()
-        return json.dumps({"sandbox_open": bool(h), "agent": agent_status() if h else {}})
+        st = load_state()
+        net_on = bool(h) and bool(st.get("network"))
+        return json.dumps({"sandbox_open": bool(h), "network": net_on,
+                           "network_until": time.strftime("%H:%M", time.localtime(st.get("net_until", 0)))
+                           if net_on else None,
+                           "trusted_files": len(load_trusted()), "agent": agent_status() if h else {}})
 
 # --------------------------------------------------------------------------- macOS
 else:
@@ -272,13 +378,16 @@ tell application "System Events"
   end try
 end tell''')
 
-    def start() -> str:
+    def start(network: bool = False) -> str:
         return "on macOS the tools open on the right half of the screen; nothing to start"
+
+    def net(on: bool) -> str:
+        return "macOS has no sandbox: the tools run on the Mac itself"
 
     def stop() -> str:
         return "nothing to stop on macOS"
 
-    def show(tool: str, file: str = "", auto: bool = False) -> str:
+    def show(tool: str, file: str = "", auto: bool = False, network: bool = False) -> str:
         tool = tool.lower()
         if tool not in ("die", "imhex", "ghidra", "log"):
             return f"{tool}: not available as a workspace tool on macOS"
@@ -335,18 +444,24 @@ def hook() -> str:
 
 def main() -> None:
     a = sys.argv[1:]
+    network = "--network" in a
+    a = [x for x in a if x != "--network"]
     if not a or a[0] in ("-h", "--help"):
         print(__doc__)
         return
     try:
         if a[0] == "start":
-            print(start())
+            print(start(network))
         elif a[0] == "stop":
             print(stop())
         elif a[0] == "status":
             print(status())
         elif a[0] == "show" and len(a) >= 2:
-            print(show(a[1], a[2] if len(a) > 2 else ""))
+            print(show(a[1], a[2] if len(a) > 2 else "", network=network))
+        elif a[0] == "net" and len(a) == 2 and a[1] in ("on", "off"):
+            print(net(a[1] == "on"))
+        elif a[0] in ("trust", "untrust") and len(a) == 2:
+            print(trust(a[1], a[0] == "trust"))
         elif a[0] == "hook":
             print(hook())
         else:

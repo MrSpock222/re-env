@@ -136,7 +136,7 @@ function Install-Portable([string]$Name, [string]$Check, [string]$Repo, [string]
 
 New-Item -ItemType Directory -Force -Path $Root | Out-Null
 Read-Versions
-Copy-Item (Join-Path $Here 're_mcp.py'), (Join-Path $Here 'mcp_check.py'), (Join-Path $Here 'requirements.txt'), (Join-Path $Here 'skill-manifest.txt'), (Join-Path $Here 'workspace.py'), (Join-Path $Here 'workspace-agent.ps1') $Root -Force
+Copy-Item (Join-Path $Here 're_mcp.py'), (Join-Path $Here 'mcp_check.py'), (Join-Path $Here 'requirements.txt'), (Join-Path $Here 'skill-manifest.txt'), (Join-Path $Here 'workspace.py'), (Join-Path $Here 'workspace-agent.ps1'), (Join-Path $Here 'patch_pyghidra_gui.py') $Root -Force
 
 # --- uv (Python manager) ------------------------------------------------------
 # winget does not always put uv on the PATH of other processes (a scheduled task found none),
@@ -248,6 +248,8 @@ if ($pinned) {
   uv pip install --python $Py -r "$Root\requirements.txt"
   if ($LASTEXITCODE -ne 0) { throw 'pip install failed' }
 }
+# Ghidra Live: let Ghidra restore its project before pyghidra-mcp opens it ("Project is Locked").
+& $Py -I "$Root\patch_pyghidra_gui.py"
 if ($Update) {
   # capa rules and signatures follow the capa version that is installed now.
   $capaVer = & $Py -c "import capa.version as v; print(v.__version__)" 2>$null

@@ -118,7 +118,7 @@ if ! command -v brew >/dev/null; then
   exit 1
 fi
 mkdir -p "$ROOT" "$ROOT/apps" "$ROOT/ghidra-projects" "$ROOT/ghidra-live"
-cp "$HERE/re_mcp.py" "$HERE/ghidra_mcp.py" "$HERE/mcp_check.py" "$HERE/re-focus.sh" "$HERE/workspace.py" "$HERE/requirements.txt" "$ROOT/"
+cp "$HERE/re_mcp.py" "$HERE/ghidra_mcp.py" "$HERE/mcp_check.py" "$HERE/re-focus.sh" "$HERE/workspace.py" "$HERE/patch_pyghidra_gui.py" "$HERE/requirements.txt" "$ROOT/"
 chmod +x "$ROOT/re-focus.sh"
 
 say "Homebrew packages"
@@ -223,6 +223,8 @@ PY
   fi
 fi
 [ "$PINNED" = 0 ] || uv pip install --python "$VENV/bin/python" -r "$ROOT/requirements.txt"
+# Ghidra Live: let Ghidra restore its project before pyghidra-mcp opens it ("Project is Locked").
+"$VENV/bin/python" -I "$ROOT/patch_pyghidra_gui.py"
 if [ "$UPDATE" = 1 ]; then
   # capa rules and signatures follow the capa version that is installed now.
   CV="$("$VENV/bin/python" -c 'import capa.version as v; print(v.__version__)' 2>/dev/null || true)"
