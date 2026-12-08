@@ -84,6 +84,20 @@ function Show-Front([string]$Tool, $P, [int]$Seconds = 0) {
   if ($last -ne [IntPtr]::Zero) { Set-Front $last }
 }
 
+# Start arguments so a tool opens straight into its work, without first-start dialogs:
+#   Procmon  /Quiet: no filter dialog at start. The Sysinternals licence (EULA) dialog of
+#            Procmon and Process Explorer is skipped only when the operator accepted that
+#            licence himself (workspace.py eula accept -> "eula": true in the command).
+function Get-StartArgs([string]$Tool, [string]$File, [bool]$Eula) {
+  $a = @()
+  switch ($Tool) {
+    'procmon' { $a += '/Quiet'; if ($Eula) { $a += '/AcceptEula' } }
+    'procexp' { if ($Eula) { $a += '/accepteula' } }
+  }
+  if ($File -and $Tool -notin @('procmon', 'procexp')) { $a += "`"$File`"" }
+  return ,$a
+}
+
 function Select-Bytes([string]$Exe, $Sel) {
   if (-not $Sel -or $Sel.Count -lt 2) { return }
   Start-Process $Exe -ArgumentList '--select', [int64]$Sel[0], [int64]$Sel[1] -WindowStyle Hidden -Wait -ErrorAction SilentlyContinue
@@ -164,7 +178,8 @@ while ($true) {
     $exe = Get-ToolExe $tool
     if (-not $exe -or -not (Test-Path $exe)) { Write-Status "unknown or missing tool: $tool"; continue }
     try {
-      $p = if ($file) { Start-Process $exe -ArgumentList "`"$file`"" -PassThru } else { Start-Process $exe -PassThru }
+      $startArgs = Get-StartArgs $tool $file ([bool]$cmd.eula)
+      $p = if ($startArgs.Count) { Start-Process $exe -ArgumentList $startArgs -PassThru } else { Start-Process $exe -PassThru }
       $opened[$key] = $p
       Show-Front $tool $p 12
       if ($tool -eq 'imhex' -and $sel) {

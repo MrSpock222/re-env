@@ -379,7 +379,7 @@ pre.append({"matcher": "mcp__re-tools__hexdump", "hooks": [
     {"type": "command", "command": f'"{py}" "{Path(follow).parent / "workspace.py"}" hook', "timeout": 60}]})
 post = data["hooks"].setdefault("PostToolUse", [])
 post[:] = [e for e in post if not any("ghidra_follow.py" in h.get("command", "") for h in e.get("hooks", []))]
-post.append({"matcher": "mcp__ghidra-live__.*", "hooks": [
+post.append({"matcher": "mcp__ghidra-live__.*|mcp__re-tools__radare2", "hooks": [
     {"type": "command", "command": f'"{py}" "{follow}" hook', "timeout": 10}]})
 path.write_text(json.dumps(data, indent=2) + "\n")
 PY

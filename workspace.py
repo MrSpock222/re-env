@@ -33,6 +33,9 @@ open in front through re-focus.sh and are placed on the right half of the screen
                                             files only; the user decides this, not Claude)
   python workspace.py untrust FILE
   python workspace.py status
+  python workspace.py eula accept|decline   you accept (or withdraw) the Sysinternals licence
+                                            for Procmon / Process Explorer in the sandbox, so
+                                            they open without the licence dialog
 
 The hook follows Claude live: a re-tools hexdump call opens the file in ImHex and selects
 the bytes Claude reads (ImHex scrolls there), the other re-tools calls bring Detect It Easy
@@ -62,6 +65,7 @@ SANDBOX_TOOLS = {"die", "imhex", "x64dbg", "x32dbg", "procmon", "procexp", "expl
 # folders below ~/re-env mapped read-only into the sandbox (C:\re-env-ro\<name>)
 SANDBOX_FOLDERS = ["die", "imhex", "x64dbg", "procmon", "procexp"]
 MAX_TARGET = 512 << 20
+EULA = WS / "sysinternals-eula-accepted"   # created only by the operator: workspace.py eula accept
 TRUSTED = WS / "trusted.json"     # sha256 -> file name: files that may meet the network
 NET_MINUTES = int(os.environ.get("RE_ENV_WS_NET_MINUTES", "30") or 30)
 
@@ -364,7 +368,7 @@ if os.name == "nt":
             time.sleep(3)
         INBOX.mkdir(parents=True, exist_ok=True)
         tmp = INBOX / f"{time.time_ns()}.tmp"
-        cmd = {"tool": tool, "file": inner}
+        cmd = {"tool": tool, "file": inner, "eula": EULA.exists()}
         if select and tool == "imhex":
             cmd["select"] = [int(select[0]), int(select[1])]
         tmp.write_text(json.dumps(cmd), encoding="utf-8")
@@ -528,6 +532,14 @@ def main() -> None:
             print(show(a[1], a[2] if len(a) > 2 else "", network=network, select=select))
         elif a[0] == "net" and len(a) == 2 and a[1] in ("on", "off"):
             print(net(a[1] == "on"))
+        elif a[0] == "eula" and len(a) == 2 and a[1] in ("accept", "decline"):
+            if a[1] == "accept":
+                EULA.parent.mkdir(parents=True, exist_ok=True)
+                EULA.write_text(time.strftime("%Y-%m-%d %H:%M:%S accepted by the operator\n"), encoding="utf-8")
+                print("Sysinternals licence accepted: Procmon and Process Explorer open without its dialog")
+            else:
+                EULA.unlink(missing_ok=True)
+                print("withdrawn: Procmon and Process Explorer show the licence dialog again")
         elif a[0] in ("trust", "untrust") and len(a) == 2:
             print(trust(a[1], a[0] == "trust"))
         elif a[0] == "hook":
