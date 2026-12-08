@@ -4,10 +4,13 @@ analysis in ARTEX (artex-claude) and stays in the middle while it runs.
   python re_start.py                       check and start everything, then show status
   python re_start.py FILE [options]        ... and analyse FILE as an ARTEX task
       --goal TEXT     what to find out (default: full security assessment)
-      --mode static|dynamic
+      --mode static|dynamic|auto
                       static (default): the file is never run. dynamic: it may run, but
                       only isolated (ARTEX's sandbox container, or the offline Windows
-                      Sandbox with x64dbg / Procmon / Process Explorer), never on the host
+                      Sandbox with x64dbg / Procmon / Process Explorer), never on the host.
+                      auto: the agents start static and switch on what the goal needs
+                      themselves (dynamic run, sandbox network for trusted files, more
+                      tools), each step within the same limits, with the reason recorded
       --model M       opus, sonnet, fable, haiku or a model id (default: ARTEX's default
                       profile, i.e. Opus)
       --effort E      low, medium, high, xhigh, max (default: your Claude Code setting)
@@ -21,10 +24,11 @@ analysis in ARTEX (artex-claude) and stays in the middle while it runs.
                                            in ARTEX (also done by every start), so the
                                            ARTEX console offers them per task as well
   python re_start.py URL [options]         analyse a website / web app / API instead
-      --web passive|active
+      --web passive|active|auto
                       passive (default): reconnaissance and reading only, no attacks.
                       active: real vulnerability testing, but non-destructive (no DoS, no
-                      brute force, no data changes beyond test accounts)
+                      brute force, no data changes beyond test accounts). auto: starts
+                      passive and turns active testing on where the goal needs it
       --scope HOST    more hosts/IPs/CIDRs the agents may touch (repeatable); the URL's
                       host is always in scope, everything else is blocked by ARTEX
       --authorized    confirms you own the target or have written permission to test it
@@ -106,6 +110,10 @@ WEB_TEXT = {
     "active": ("Active web testing is allowed against the scope below, but non-destructive: no denial of service, "
                "no brute force of real accounts, no data deletion or changes beyond test accounts, keep request "
                "rates moderate."),
+    "auto": ("Auto mode: start with passive reconnaissance; switch to active testing on your own where the goal "
+             "needs it, endpoint by endpoint, and record each switch with its reason as a note or fact. Active "
+             "testing stays non-destructive: no denial of service, no brute force of real accounts, no data deletion "
+             "or changes beyond test accounts, moderate request rates, and only inside the scope below."),
 }
 MODE_TEXT = {
     "static": ("Static analysis only: never execute the binary, no debugger, no network targets, do not contact "
@@ -114,6 +122,13 @@ MODE_TEXT = {
                 "(if it can run there) or inside the offline Windows workspace sandbox via the re-tools show_window "
                 "tools x64dbg, procmon and procexp (the operator watches and interacts there). Never run it on the "
                 "operator's host. No network targets; do not contact any host it references."),
+    "auto": ("Auto mode: you decide which analysis the goal needs and switch it on yourself, recording each "
+             "decision and its reason as a note or fact. Start static (re-tools, Ghidra). Go dynamic only when static "
+             "analysis cannot answer a question, and then only isolated: run the binary inside ARTEX's sandbox "
+             "container (if it can run there) or inside the offline Windows workspace sandbox via the re-tools "
+             "show_window tools x64dbg, procmon and procexp; never on the operator's host. The workspace sandbox "
+             "gets network only through show_window(network=True), which works only for files the operator put "
+             "on their trusted list; never contact other hosts the binary references, and no network targets."),
 }
 
 
@@ -456,7 +471,7 @@ def web_main(a, url: str) -> int:
         return 1
     if interactive:
         goal = ask("What should be found out? (task / goal)", None, "full web security assessment")
-        web = ask("Mode", ["passive", "active"], "passive")
+        web = ask("Mode (auto = the agents decide what the goal needs)", ["passive", "active", "auto"], "passive")
         more = ask("More hosts in scope (comma separated)", None, "none")
         if more and more != "none":
             extra = [h.strip() for h in more.split(",") if h.strip()]
@@ -544,11 +559,11 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("file", nargs="?")
     ap.add_argument("--goal")
-    ap.add_argument("--mode", choices=["static", "dynamic"])
+    ap.add_argument("--mode", choices=["static", "dynamic", "auto"])
     ap.add_argument("--model", help="opus, sonnet, fable, haiku or a model id")
     ap.add_argument("--effort", choices=EFFORTS)
     ap.add_argument("--profiles", action="store_true", help="create the model/effort profiles in ARTEX")
-    ap.add_argument("--web", choices=["passive", "active"])
+    ap.add_argument("--web", choices=["passive", "active", "auto"])
     ap.add_argument("--scope", action="append")
     ap.add_argument("--authorized", action="store_true")
     ap.add_argument("--name")
@@ -587,7 +602,7 @@ def main() -> int:
     if interactive:
         print(f"\nNew analysis of {f.name}")
         goal = ask("What should be found out? (task / goal)", None, "full security assessment")
-        mode = ask("Mode", ["static", "dynamic"], "static")
+        mode = ask("Mode (auto = the agents decide what the goal needs)", ["static", "dynamic", "auto"], "static")
         model = ask("Model", list(MODELS), "opus")
         effort = ask("Effort", EFFORTS, "Claude Code setting")
         if effort not in EFFORTS:
