@@ -20,7 +20,10 @@ analysis in ARTEX (artex-claude) and stays in the middle while it runs.
                       --mode dynamic or auto the agents may also contact the program's
                       own servers (update, release, download hosts) read-only, e.g. to
                       fetch an installer into the task folder: the hosts in --scope at
-                      once, any other host only after you approve it in the ARTEX console
+                      once; the agents find the others in the program. Uncritical ones
+                      (named in the program, read-only, port 80/443, no sensitive service)
+                      are approved automatically, the rest waits for you in the ARTEX
+                      console (Approvals); --no-auto-approve = you approve every host
       --no-watch      start the task and exit
   Started without --goal/--mode/--model/--effort in a console (the desktop icon), it asks
   for them; Enter keeps the default.
@@ -81,6 +84,8 @@ ARTEX_URL = os.environ.get("ARTEX_URL", "http://127.0.0.1:8787").rstrip("/")
 TASKS_DIR = ARTEX_DIR / "data" / "tasks"
 GHIDRA_URL = "http://127.0.0.1:8765/mcp"
 LAUNCHER_LOCK = ROOT / "artex-claude" / "launcher.lock"
+AUTO_APPROVE_DIR = ROOT / "artex-claude" / "auto-approve"   # read by the artex-claude launcher
+APPROVALS_LOG = ROOT / "artex-claude" / "approvals.jsonl"
 DESKTOP = Path.home() / "Desktop"
 WIN = os.name == "nt"
 MAC = sys.platform == "darwin"
@@ -501,18 +506,26 @@ def web_main(a, url: str) -> int:
     return 0
 
 
+AUTO_TEXT = ("Uncritical hosts are approved automatically within seconds: a host name that appears in the "
+             "program file itself (or its domain), port 443/80, a plain GET/HEAD or curl/wget download without "
+             "body, cookies or credentials, and no social network, sign-in, payment, AI, analytics or paste "
+             "service. Anything else waits for the operator; if a request is still held, continue with other "
+             "work and try again later.")
+MANUAL_TEXT = "The operator approves each new host in the console; continue with other work meanwhile."
 OWN_NET_TEXT = (
     " The operator owns this program and allows contact with its own servers (update, release, download "
     "endpoints) for this task, overriding the no-contact rule above for those hosts only: read-only requests "
     "(GET/HEAD), for example to find and download the newest installer, saved under /workspace/downloads "
-    "(that is the operator's computer: {tasks}). Hosts already in scope: {scope}. To reach another host of the "
-    "program, add it to the task scope with your ARTEX tools; the operator approves it in the console first. "
+    "(that is the operator's computer: {tasks}). Hosts already in scope: {scope}. You do not need to know the "
+    "servers in advance: find them in the program (strings, config, update code), then simply request them "
+    "read-only; ARTEX holds every new host for approval. {approve} Record which string or code in the program "
+    "names each host. "
     "Never contact third-party services the program talks to (social networks, analytics, ad or AI APIs), and "
     "send no credentials or tokens found in the binary to any host.")
 
 
 def create_task(c, file: Path, goal: str, name: str, mode: str = "static", profile_id: str = "",
-                own_net: bool = False, scope: list[str] | None = None) -> str:
+                own_net: bool = False, scope: list[str] | None = None, auto_approve: bool = False) -> str:
     desc = (f"Reverse-engineering analysis ({mode}) of {file.name}. In the sandbox it is /workspace/{file.name}; "
             f"on the operator's host the same file is {TASKS_DIR}{os.sep}<task id>{os.sep}{file.name} (the original: {file}), "
             "readable by the host tools re-tools (file_info, detect_it_easy, strings, floss, capa, yara_scan, entropy_map, "
@@ -520,7 +533,8 @@ def create_task(c, file: Path, goal: str, name: str, mode: str = "static", profi
     scope = scope or []
     if own_net:
         desc += OWN_NET_TEXT.format(tasks=f"{TASKS_DIR}{os.sep}<task id>{os.sep}downloads",
-                                    scope=", ".join(scope) or "none yet")
+                                    scope=", ".join(scope) or "none yet",
+                                    approve=AUTO_TEXT if auto_approve else MANUAL_TEXT)
     body = {"name": name, "description": desc, "goal": f"[targetless] {goal}", "timeout_seconds": 3 * 3600}
     if own_net:
         body["target_gate"] = True   # new hosts need the operator's approval in the console
@@ -533,13 +547,50 @@ def create_task(c, file: Path, goal: str, name: str, mode: str = "static", profi
     dst = TASKS_DIR / tid
     dst.mkdir(parents=True, exist_ok=True)
     shutil.copy2(file, dst / file.name)
+    if own_net and auto_approve:
+        AUTO_APPROVE_DIR.mkdir(parents=True, exist_ok=True)
+        (AUTO_APPROVE_DIR / f"{tid}.json").write_text(json.dumps({"program": str(file)}), encoding="utf-8")
     return tid
+
+
+def approvals(c, tid: str, seen: set) -> None:
+    """Prints the task's server approvals: the launcher's automatic decisions and the
+    requests that wait for the operator in the ARTEX console."""
+    try:
+        lines = APPROVALS_LOG.read_text(encoding="utf-8").splitlines() if APPROVALS_LOG.is_file() else []
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if str(e.get("task")) != tid or e.get("pending_id") in seen:
+            continue
+        seen.add(e.get("pending_id"))
+        if e.get("decision") == "allowed":
+            say(f"  server approved automatically: {e.get('target')} ({e.get('reason')})")
+        else:
+            say(f"  !! server waits for YOUR approval in the console (Approvals): {e.get('target')} "
+                f"- not automatic because: {e.get('reason')}")
+    if (AUTO_APPROVE_DIR / f"{tid}.json").is_file():
+        return
+    try:
+        pend = (api(c, "GET", "/api/intercept/pending") or {}).get("pending") or []
+    except Exception:  # noqa: BLE001
+        return
+    for p in pend:
+        if str(p.get("task_id")) == tid and p.get("id") not in seen:
+            seen.add(p.get("id"))
+            first = ((p.get("reason") or "").splitlines() or [""])[0][:160]
+            say(f"  !! waits for YOUR approval in the console (Approvals): "
+                f"{p.get('target_key') or p.get('tool_name')} ({first})")
 
 
 def watch(tid: str) -> None:
     c = client()
     say(f"watching task {tid}: {ARTEX_URL} (Ctrl+C stops watching, not the task)")
-    last, seen, down = None, set(), set()
+    last, seen, down, decided = None, set(), set(), set()
     while True:
         for name, up, fix in WATCHED:
             try:
@@ -565,6 +616,7 @@ def watch(tid: str) -> None:
             if state != last:
                 say(f"task {tid}: {t.get('status')}, goals {t.get('goals_met')}/{t.get('goals_total')}, findings {f}")
                 last = state
+            approvals(c, tid, decided)
             items = (api(c, "GET", f"/api/exploration/findings?task_id={tid}&page=1&limit=200") or {})
             for it in items.get("items", []) if isinstance(items, dict) else []:
                 if it.get("id") not in seen:
@@ -591,6 +643,7 @@ def main() -> int:
     ap.add_argument("--authorized", action="store_true")
     ap.add_argument("--name")
     ap.add_argument("--own", action="store_true")
+    ap.add_argument("--auto-approve", dest="auto_approve", action=argparse.BooleanOptionalAction, default=None)
     ap.add_argument("--no-watch", action="store_true")
     ap.add_argument("--watch", metavar="TASK_ID")
     a = ap.parse_args()
@@ -633,10 +686,14 @@ def main() -> int:
         if not a.own:
             a.own = ask("Is this your own program (may get network / contact its own servers)?", ["y", "n"], "n") == "y"
         if a.own and mode in ("auto", "dynamic"):
-            more = ask("Its own servers the agents may contact (e.g. github.com, comma separated; "
-                       "others only after your approval)", None, "none")
+            more = ask("Servers you already know (optional, comma separated; the agents find the "
+                       "others in the program themselves)", None, "none")
             if more and more != "none":
                 a.scope = (a.scope or []) + [h.strip() for h in more.split(",") if h.strip()]
+            if a.auto_approve is None:
+                a.auto_approve = ask("Approve uncritical servers automatically? (named in the program, "
+                                     "read-only, port 80/443, no sensitive service; the rest asks you)",
+                                     ["y", "n"], "y") == "y"
     if not goal or goal == "full security assessment":
         goal = DEFAULT_GOAL
     mode = mode or "static"
@@ -653,10 +710,14 @@ def main() -> int:
     if scope and not own_net:
         say("note: --scope for a file only applies with --own and --mode dynamic/auto; ignored")
         scope = []
-    tid = create_task(c, f, goal, a.name or f"{f.name} {mode} analysis", mode, profile_id, own_net, scope)
+    auto_approve = own_net and a.auto_approve is not False
+    tid = create_task(c, f, goal, a.name or f"{f.name} {mode} analysis", mode, profile_id, own_net, scope,
+                      auto_approve)
     if own_net:
-        say(f"the agents may contact the program's own servers read-only: {', '.join(scope) or 'none yet'}; "
-            "other hosts wait for your approval in the ARTEX console (Approvals)")
+        say(f"the agents may contact the program's own servers read-only: {', '.join(scope) or 'none given'}; "
+            "they find the others in the program. "
+            + ("Uncritical ones are approved automatically, the rest waits for you in the ARTEX console (Approvals)"
+               if auto_approve else "Each new host waits for your approval in the ARTEX console (Approvals)"))
     say(f"task {tid} started for {f.name} ({mode}"
         + (f", {profile_name(model or 'opus', effort or '')}" if profile_id else ", ARTEX default profile")
         + f"): {ARTEX_URL}")
