@@ -100,7 +100,9 @@ function Get-StartArgs([string]$Tool, [string]$File, [bool]$Eula) {
 
 function Select-Bytes([string]$Exe, $Sel) {
   if (-not $Sel -or $Sel.Count -lt 2) { return }
-  Start-Process $Exe -ArgumentList '--select', [int64]$Sel[0], [int64]$Sel[1] -WindowStyle Hidden -Wait -ErrorAction SilentlyContinue
+  # build the arguments first: in command mode "[int64]$x" would be passed as the text "[int64]4096"
+  $selArgs = @('--select', ([int64]$Sel[0]).ToString(), ([int64]$Sel[1]).ToString())
+  Start-Process $Exe -ArgumentList $selArgs -WindowStyle Hidden -Wait -ErrorAction SilentlyContinue
 }
 
 function Get-ToolExe([string]$Tool) {
