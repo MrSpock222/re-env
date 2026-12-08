@@ -4,6 +4,8 @@
 # is always what you see in the workspace window.
 #
 # Command file (JSON): {"tool": "die", "file": "C:\\share\\targets\\abc123-spool.exe"}
+#   optional for imhex: "select": [first, last]  -> ImHex selects these bytes and scrolls there
+#   (what Claude is reading with hexdump), through ImHex's --select forwarding.
 # Tools are mapped read-only from the host to C:\re-env-ro\<tool> and copied to C:\tools on
 # first use (some write their settings next to the binary). The sandbox has no network.
 $ErrorActionPreference = 'Continue'
@@ -31,20 +33,60 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, int flags, int extra);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr h, bool alt);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 }
 '@
+
+# process names whose windows belong to a tool (ImHex forwards to a running instance and
+# shows a splash window first, so the started process is not always the window's owner)
+$Procs = @{
+  die     = @('die')
+  imhex   = @('imhex-gui', 'imhex')
+  x64dbg  = @('x64dbg')
+  x32dbg  = @('x32dbg')
+  procmon = @('Procmon64', 'Procmon')
+  procexp = @('procexp64', 'procexp')
+}
 
 function Write-Status([string]$Text) {
   $o = @{ time = (Get-Date).ToString('s'); status = $Text } | ConvertTo-Json -Compress
   [IO.File]::WriteAllText((Join-Path $Outbox 'status.json'), $o)
 }
 
-function Show-Front([Diagnostics.Process]$P) {
-  for ($i = 0; $i -lt 50 -and $P.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 200; $P.Refresh() }
-  if ($P.MainWindowHandle -eq 0) { return }
-  [Win]::ShowWindow($P.MainWindowHandle, 3) | Out-Null          # maximized
+function Get-ToolWindow([string]$Tool, $P) {
+  if ($P -and -not $P.HasExited) { $P.Refresh(); if ($P.MainWindowHandle -ne 0) { return $P.MainWindowHandle } }
+  $w = Get-Process -Name $Procs[$Tool] -ErrorAction SilentlyContinue |
+       Where-Object { $_.MainWindowHandle -ne 0 } | Sort-Object StartTime -Descending | Select-Object -First 1
+  if ($w) { return $w.MainWindowHandle }
+  return [IntPtr]::Zero
+}
+
+function Set-Front([IntPtr]$H) {
+  [Win]::ShowWindow($H, 3) | Out-Null                                    # maximized
   [Win]::keybd_event(0x12, 0, 0, 0); [Win]::keybd_event(0x12, 0, 2, 0)   # ALT: lets us take the foreground
-  [Win]::SetForegroundWindow($P.MainWindowHandle) | Out-Null
+  [Win]::BringWindowToTop($H) | Out-Null
+  [Win]::SetForegroundWindow($H) | Out-Null
+  if ([Win]::GetForegroundWindow() -ne $H) { [Win]::SwitchToThisWindow($H, $true) }
+}
+
+# Brings the tool's window to the front. A tool that just started may show a splash window
+# first and its main window later, so keep following the window for $Seconds.
+function Show-Front([string]$Tool, $P, [int]$Seconds = 0) {
+  $last = [IntPtr]::Zero
+  $until = (Get-Date).AddSeconds([Math]::Max($Seconds, 10))
+  do {
+    $h = Get-ToolWindow $Tool $P
+    if ($h -ne [IntPtr]::Zero -and $h -ne $last) { Set-Front $h; $last = $h; if ($Seconds -eq 0) { return } }
+    Start-Sleep -Milliseconds 250
+  } while ((Get-Date) -lt $until)
+  if ($last -ne [IntPtr]::Zero) { Set-Front $last }
+}
+
+function Select-Bytes([string]$Exe, $Sel) {
+  if (-not $Sel -or $Sel.Count -lt 2) { return }
+  Start-Process $Exe -ArgumentList '--select', [int64]$Sel[0], [int64]$Sel[1] -WindowStyle Hidden -Wait -ErrorAction SilentlyContinue
 }
 
 function Get-ToolExe([string]$Tool) {
@@ -57,12 +99,47 @@ function Get-ToolExe([string]$Tool) {
     Write-Status "copying $Tool"
     Copy-Item $src $dst -Recurse -Force
   }
+  if ($Tool -eq 'imhex') { Initialize-ImHex $dst }
   return Join-Path $dst $m[1]
 }
 
+# A fresh ImHex runs its first-start wizard (language, server contact, tutorial) over the
+# file, so the file never shows. Seed its settings: no wizard, no server contact, no
+# pattern pop-up, so ImHex opens straight into the hex view of the file.
+function Initialize-ImHex([string]$Dir) {
+  $cfg = Join-Path $Dir 'config\settings.json'
+  if (Test-Path $cfg) { return }
+  $v = ''
+  $cli = Join-Path $Dir 'imhex.exe'
+  if (Test-Path $cli) { try { $v = (& $cli --version-short 2>$null | Select-Object -Last 1) } catch {} }
+  if (-not $v) { $v = '1.38.1' }
+  New-Item -ItemType Directory -Force -Path (Split-Path $cfg) | Out-Null
+  $seed = [ordered]@{
+    'hex.builtin.setting.general' = [ordered]@{
+      'hex.builtin.setting.general.prev_launch_version' = "$v".Trim()
+      'hex.builtin.setting.general.server_contact' = 0
+      'hex.builtin.setting.general.upload_crash_logs' = 0
+      'hex.builtin.setting.general.show_tips' = $false
+      'hex.builtin.setting.general.auto_load_patterns' = $false
+    }
+    'hex.builtin.setting.interface' = [ordered]@{ 'hex.builtin.setting.interface.achievement_popup' = $false }
+  }
+  [IO.File]::WriteAllText($cfg, ($seed | ConvertTo-Json -Depth 4))
+}
+
 $opened = @{}   # "tool|file" -> process
+$self = $PSCommandPath
+$selfTime = (Get-Item $self).LastWriteTimeUtc
 Write-Status 'ready'
 while ($true) {
+  # the host copies a newer agent into the share: hand over to it (tools stay open)
+  $t = (Get-Item $self -ErrorAction SilentlyContinue).LastWriteTimeUtc
+  if ($t -and $t -ne $selfTime) {
+    Start-Sleep -Seconds 1
+    Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', $self -WindowStyle Hidden
+    Write-Status 'agent updated'
+    exit
+  }
   foreach ($f in Get-ChildItem $Inbox -Filter *.json -ErrorAction SilentlyContinue | Sort-Object Name) {
     $cmd = $null
     try { $cmd = Get-Content $f.FullName -Raw | ConvertFrom-Json } catch {}
@@ -71,9 +148,16 @@ while ($true) {
     $tool = "$($cmd.tool)".ToLower()
     $file = "$($cmd.file)"
     if ($file -and -not $file.StartsWith('C:\share\', 'OrdinalIgnoreCase')) { $file = '' }   # only files the host copied in
+    $sel = $cmd.select
     $key = "$tool|$file"
     $p = $opened[$key]
-    if ($p -and -not $p.HasExited) { Show-Front $p; Write-Status "front: $tool $file"; continue }
+    $running = ($p -and -not $p.HasExited) -or ($tool -eq 'imhex' -and $opened.ContainsKey($key) -and (Get-ToolWindow $tool $null) -ne [IntPtr]::Zero)
+    if ($running) {
+      if ($tool -eq 'imhex' -and $sel) { Select-Bytes (Get-ToolExe $tool) $sel }
+      Show-Front $tool $p
+      Write-Status "front: $tool $file $($sel -join '-')"
+      continue
+    }
     if ($tool -eq 'explorer') {
       Start-Process explorer.exe -ArgumentList (Join-Path $Share 'targets'); Write-Status 'explorer'; continue
     }
@@ -82,8 +166,13 @@ while ($true) {
     try {
       $p = if ($file) { Start-Process $exe -ArgumentList "`"$file`"" -PassThru } else { Start-Process $exe -PassThru }
       $opened[$key] = $p
-      Show-Front $p
-      Write-Status "opened: $tool $file"
+      Show-Front $tool $p 12
+      if ($tool -eq 'imhex' -and $sel) {
+        # a file that is still loading ignores the first selection: send it again
+        Start-Sleep -Seconds 2; Select-Bytes $exe $sel; Start-Sleep -Seconds 3; Select-Bytes $exe $sel
+        Show-Front $tool $p
+      }
+      Write-Status "opened: $tool $file $($sel -join '-')"
     } catch { Write-Status "failed: $tool $($_.Exception.Message)" }
   }
   Start-Sleep -Milliseconds 300
