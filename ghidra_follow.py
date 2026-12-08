@@ -4,7 +4,9 @@ Claude Code PostToolUse hook (installed by install-windows.ps1 / install-macos.s
 mcp__ghidra-live__* tools). After a Ghidra Live call that names a function or an
 address (decompile_function, list_xrefs, rename_*, set_*, disassemble, read_bytes,
 gen_callgraph), it tells Ghidra Live to open that program in the GUI and go there, so the
-person watching sees the same function the agent is reading or changing. Works for this
+person watching sees the same function the agent is reading or changing. re-tools radare2
+calls that seek to an address or function (`pdf @ main`, `s 0x140001000`, `pd 20 @ fcn.1400...`)
+move Ghidra there too when the same file is imported in Ghidra Live. Works for this
 Claude session and for every ARTEX agent run of artex-claude (they use the same hooks).
 
 The hook only starts a short background process and returns at once, so it never slows
@@ -44,6 +46,30 @@ TARGET_ARG = {
     "gen_callgraph": "function_name",
 }
 ADDRESS = re.compile(r"^(0x)?[0-9a-fA-F]{4,16}$")
+R2_SEEK = re.compile(r"(?:@\s*|^s\s+)([A-Za-z0-9_.:$]+)\s*$")
+R2_PATH = "mcp__re-tools__radare2"
+
+
+def r2_target(cmds) -> tuple[str, str] | None:
+    """(target, type) of the last seek in radare2 commands, or None."""
+    if isinstance(cmds, str):
+        cmds = [cmds]
+    for c in reversed([x for x in cmds or [] if isinstance(x, str)]):
+        for part in reversed(c.split(";")):
+            m = R2_SEEK.search(part.strip())
+            if not m:
+                continue
+            t = m.group(1)
+            if t.startswith("sym.imp.") or t.startswith("str.") or t.startswith("section."):
+                return None
+            if t.startswith("fcn.") or t.startswith("loc."):
+                t = "0x" + t.split(".", 1)[1]
+            elif t in ("entry0", "entry"):
+                t = "entry"
+            elif t.startswith("sym."):
+                t = t[4:]
+            return t, "address" if ADDRESS.match(t) else "function"
+    return None
 
 
 def log(msg: str) -> None:
@@ -57,6 +83,10 @@ def log(msg: str) -> None:
 
 def target_of(name: str, inp: dict) -> tuple[str, str, str] | None:
     """(binary, target, target_type) for a Ghidra Live call, or None."""
+    if name == R2_PATH and isinstance(inp, dict) and isinstance(inp.get("path"), str):
+        t = r2_target(inp.get("commands"))
+        # the binary is resolved by file name in Ghidra Live ("@file:" prefix, see _goto)
+        return ("@file:" + Path(inp["path"]).name, *t) if t else None
     if not name.startswith(PREFIX) or not isinstance(inp, dict):
         return None
     tool = name[len(PREFIX):]
@@ -100,6 +130,23 @@ async def _goto(binary: str, target: str, kind: str) -> str:
     async with streamablehttp_client(URL) as (read, write, _):
         async with ClientSession(read, write) as s:
             await s.initialize()
+            if binary.startswith("@file:"):
+                # a radare2 call names a file: find the same file among Ghidra's programs
+                fname = binary[6:].lower()
+                lst = await s.call_tool("list_project_binaries", {})
+                names = []
+                if not lst.isError and lst.content:
+                    try:
+                        data = json.loads(lst.content[0].text)
+                        items = data.get("programs") or data.get("binaries") or []
+                        names = [p.get("name") if isinstance(p, dict) else str(p) for p in items]
+                    except ValueError:
+                        names = []
+                hit = next((n for n in names if n and (n.lstrip("/").lower() == fname
+                            or n.lstrip("/").lower().startswith(fname + "-"))), "")
+                if not hit:
+                    return f"{fname} is not imported in Ghidra Live"
+                binary = hit
             args = {"binary_name": binary, "target": target, "target_type": kind}
             r = await s.call_tool("goto", args)
             if r.isError:

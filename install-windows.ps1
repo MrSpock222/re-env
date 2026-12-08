@@ -401,7 +401,7 @@ pre.append({"matcher": "mcp__re-tools__.*|mcp__ghidra-live__.*", "hooks": [
     {"type": "command", "command": f'"{py}" "{script}" hook', "timeout": 20}]})
 post = data["hooks"].setdefault("PostToolUse", [])
 post[:] = [e for e in post if not any("ghidra_follow.py" in h.get("command", "") for h in e.get("hooks", []))]
-post.append({"matcher": "mcp__ghidra-live__.*", "hooks": [
+post.append({"matcher": "mcp__ghidra-live__.*|mcp__re-tools__radare2", "hooks": [
     {"type": "command", "command": f'"{py}" "{follow}" hook', "timeout": 10}]})
 path.write_text(json.dumps(data, indent=2) + chr(10), encoding="utf-8")
 '@

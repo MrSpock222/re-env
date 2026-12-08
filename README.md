@@ -262,6 +262,21 @@ Resize or move it as you like; it is not moved again.
   `workspace.py hook` for `mcp__re-tools__hexdump`).
 - The host copies a newer `workspace-agent.ps1` into the sandbox share and the agent hands
   over to it by itself, so updates need no sandbox restart (from this version on).
+- Every tool, at a glance (front = real window in front, maximized; no first-start dialogs):
+
+  | Tool | Opens with | Live jump to what Claude works on |
+  |---|---|---|
+  | Ghidra Live (host, Win + Mac) | the imported program | yes: function/address of every Ghidra call, and of radare2 seeks (`pdf @ main`, `s 0x...`) when the file is in Ghidra |
+  | ImHex (sandbox / Mac) | the file | yes: the bytes of every `hexdump` are selected |
+  | Detect It Easy (sandbox / Mac) | the file | no: DIE has no way to be told a position from outside; it shows the file's overview |
+  | x64dbg / x32dbg (sandbox) | the file, paused at start | no: Claude has no debugger control (only `show_window`), so there is nothing to follow |
+  | Procmon (sandbox) | starts capturing, no filter dialog (`/Quiet`) | no position; it shows all activity |
+  | Process Explorer (sandbox) | process list | no position |
+  | Explorer (sandbox) | the folder of copied files | - |
+
+  Procmon and Process Explorer show the Sysinternals licence dialog in every fresh
+  sandbox. Accepting that licence is your call: after `python ~/re-env/workspace.py eula
+  accept` they open without it (`eula decline` withdraws it).
 - `ghidra-live` calls bring Ghidra Live (on the host, Claude drives it over MCP) to the front
   in the same spot as the sandbox window.
 - `show_window` opens a tool on request: `die`, `imhex`, `x64dbg`, `x32dbg`, `procmon`,
