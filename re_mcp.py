@@ -119,14 +119,17 @@ def live_note(text: str) -> str:
 
 @mcp.tool()
 @logged
-def show_window(app: str, path: str = "") -> str:
+def show_window(app: str, path: str = "", network: bool = False) -> str:
     """Bring a GUI window to the front so the user can watch. `app`: "ghidra"
     (Ghidra Live; macOS starts it from its desktop launcher if not running), "log" (the
     Claude RE-Protokoll window), "die" or "imhex" (opens `path` in that app when given).
     Windows: the tools open in the workspace window, a Windows Sandbox without network on
     the right of the screen (opened if needed); there also "x64dbg", "x32dbg", "procmon",
     "procexp" and "explorer" (the folder of copied files). x64dbg runs `path` inside the
-    sandbox, so use it only when the user asked for dynamic analysis."""
+    sandbox, so use it only when the user asked for dynamic analysis.
+    network=True: the sandbox needs network for this step (e.g. a tool that downloads
+    symbols). Granted only for files the user put on the trusted list (their own); the
+    sandbox restarts with network and drops it again later. Leave it False otherwise."""
     if sys.platform == "win32":
         ws = HOME_DIR / "workspace.py"
         if not ws.is_file():
@@ -134,6 +137,8 @@ def show_window(app: str, path: str = "") -> str:
         args = [sys.executable, str(ws), "show", app]
         if path:
             args.append(str(_file(path)))
+        if network:
+            args.append("--network")
         r = _run(args, 300)
         return (r.stdout.strip() or r.stderr.strip() or "done")
     script = HOME_DIR / "re-focus.sh"
