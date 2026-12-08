@@ -208,6 +208,13 @@ window (Windows) and the re-tools log window.
   opus|sonnet|fable|haiku|<id>`, `--effort low|medium|high|xhigh|max`, `--name TEXT`, `--own`
   (your own program: put it on the workspace trusted list), `--no-watch`; `--watch TASK_ID`
   follows a task that is already running.
+- Your own program with `dynamic` or `auto`: the agents may also contact the program's own
+  servers (update, release, download hosts) read-only, e.g. to download the newest
+  installer into the task folder (`~/re-env/artex/data/tasks/<id>/downloads`). Hosts you name
+  (`--scope`, or when RE Start asks) are allowed at once; any other host the agents find
+  waits for your approval in the ARTEX console (target gate). Third-party services the
+  program talks to (Meta/Instagram etc.) stay off limits, and tokens from the binary are
+  never sent anywhere.
 - Websites, web apps and APIs: `re_start.py URL` (or type the URL when RE Start asks). It
   asks you to confirm that you own the target or may test it (`--authorized`), then for the
   goal, `passive` (default: reconnaissance and reading only), `active` (real but
