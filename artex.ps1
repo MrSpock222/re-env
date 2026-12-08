@@ -11,16 +11,21 @@
       Docker Desktop overlay (named volumes, so the agent isolation self-test passes)
     - waits for http://127.0.0.1:8787/api/health and prints the one-time setup token
   The console binds 127.0.0.1 only. Running it again updates to the newest release.
+  It also registers the Claude Code MCP server "artex" (artex_mcp.py), so Claude Code can
+  drive ARTEX. -ConnectClaude asks once for the console password (hidden input), checks it
+  and stores it for that server in $Root\artex\.claude-mcp, readable by you only.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File artex.ps1
+  powershell -ExecutionPolicy Bypass -File artex.ps1 -ConnectClaude
   powershell -ExecutionPolicy Bypass -File artex.ps1 -Tag v0.7.1
   powershell -ExecutionPolicy Bypass -File artex.ps1 -Stop
 #>
 param(
   [string]$Root = "$HOME\re-env",
   [string]$Tag = '',
-  [switch]$Stop
+  [switch]$Stop,
+  [switch]$ConnectClaude
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -67,6 +72,37 @@ if (-not $dockerUp) { throw 'Docker is not running: start Docker Desktop and run
 if ($Stop) {
   Push-Location $Dir
   try { Invoke-Native docker ($ComposeArgs + 'down') } finally { Pop-Location }
+  return
+}
+
+# --- Claude Code MCP server "artex" -----------------------------------------------------
+$McpPy = "$Root\venv\Scripts\python.exe"
+function Register-ArtexMcp {
+  Copy-Item (Join-Path $PSScriptRoot 'artex_mcp.py') $Root -Force
+  if (-not (Test-Path $McpPy)) { Warn 'no re-env venv: run install-windows.ps1 first, then this again for the MCP server'; return }
+  if (-not (Get-Command claude -ErrorAction SilentlyContinue)) { Warn 'claude CLI not found: MCP server "artex" not registered'; return }
+  $ErrorActionPreference = 'Continue'
+  $cur = (claude mcp get artex 2>&1) -join "`n"
+  if ($LASTEXITCODE -eq 0 -and $cur -match 'artex_mcp\.py') { return }
+  claude mcp remove -s user artex *> $null
+  claude mcp add -s user artex -- $McpPy "$Root\artex_mcp.py" *> $null
+  if ($LASTEXITCODE -eq 0) { Say 'MCP server "artex" registered for Claude Code (restart Claude Code to load it)' }
+}
+
+if ($ConnectClaude) {
+  $sec = Read-Host -AsSecureString 'ARTEX console password (the one you chose on first login)'
+  $pw = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
+  try {
+    $null = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8787/api/auth/login' -ContentType 'application/json' `
+      -Body (@{ username = 'ARTEX'; password = $pw } | ConvertTo-Json)
+  } catch { throw "login failed: $($_.Exception.Message) (set the password at http://localhost:8787 first)" }
+  $file = Join-Path $Dir '.claude-mcp'
+  [IO.File]::WriteAllText($file, "$pw`n", (New-Object Text.UTF8Encoding($false)))
+  $pw = $null
+  # Readable by the current user only.
+  & icacls $file /inheritance:r /grant:r "$($env:USERNAME):(R,W)" *> $null
+  Register-ArtexMcp
+  Say "password stored in $file; Claude Code can use ARTEX after a restart"
   return
 }
 
@@ -125,6 +161,10 @@ try {
     $ErrorActionPreference = 'Stop'
     if ($tok) { Say "open http://localhost:8787, setup token: $tok" }
     else { Say 'setup token: docker compose -f docker-compose.ghcr.yml -f docker-compose.desktop.yml logs artex | findstr /C:"Setup token"' }
+  }
+  Register-ArtexMcp
+  if (-not (Test-Path (Join-Path $Dir '.claude-mcp'))) {
+    Say 'to let Claude Code drive ARTEX: set the console password, then run this script with -ConnectClaude'
   }
   # Images of earlier releases are no longer used.
   $ErrorActionPreference = 'Continue'

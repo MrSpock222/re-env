@@ -93,6 +93,32 @@ isolation self-test passes) and prints the one-time setup token. Open
 password, and add an LLM API key under **System, LLM**. Running the script again updates
 to the newest release; `-Stop` / `--stop` stops the stack.
 
+### Claude Code drives ARTEX (MCP server `artex`)
+
+The ARTEX script also registers `artex_mcp.py` as the Claude Code MCP server `artex`. After
+you set the console password, connect it once:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File artex.ps1 -ConnectClaude   # Windows
+```
+
+```bash
+bash artex.sh --connect-claude                                       # macOS
+```
+
+It asks for the password (hidden), checks it against ARTEX and stores it in
+`~/re-env/artex/.claude-mcp`, readable by you only. Restart Claude Code. Tools: `status`,
+`list_tasks`, `get_task`, `create_task` (with scope), `add_scope`, `control_task`,
+`chat_with_task`, `list_findings`, `get_finding`, `update_finding`, `get_report`,
+`pending_approvals`, `decide_approval`, `list_traffic`, `get_exchange`, `send_request`
+(sent by ARTEX and recorded in its traffic log).
+
+This is the direction that works with a Claude subscription: Claude Code is the client and
+ARTEX the tool. ARTEX's own autonomous agents still need an LLM profile in ARTEX (an
+Anthropic API key, billed per use); a Claude subscription cannot serve as that backend.
+Without a profile, Claude Code plans and tests itself and uses ARTEX for scope, approvals,
+traffic recording, findings and reports.
+
 Reviewed 2026-12-08 (v0.7.1): install and update scripts download only from GitHub, Docker
 and the Go/Node sites (`get.docker.com` only on Linux); base images are pinned by digest.
 The runner container mounts the Docker socket to start the per-task sandboxes, so ARTEX
