@@ -16,7 +16,11 @@ analysis in ARTEX (artex-claude) and stays in the middle while it runs.
       --effort E      low, medium, high, xhigh, max (default: your Claude Code setting)
       --name TEXT     task name (default: "<file> <mode> analysis")
       --own           FILE is your own program: put it on the workspace trusted list
-                      (the sandbox may then get network when a step asks for it)
+                      (the sandbox may then get network when a step asks for it). With
+                      --mode dynamic or auto the agents may also contact the program's
+                      own servers (update, release, download hosts) read-only, e.g. to
+                      fetch an installer into the task folder: the hosts in --scope at
+                      once, any other host only after you approve it in the ARTEX console
       --no-watch      start the task and exit
   Started without --goal/--mode/--model/--effort in a console (the desktop icon), it asks
   for them; Enter keeps the default.
@@ -497,16 +501,35 @@ def web_main(a, url: str) -> int:
     return 0
 
 
-def create_task(c, file: Path, goal: str, name: str, mode: str = "static", profile_id: str = "") -> str:
+OWN_NET_TEXT = (
+    " The operator owns this program and allows contact with its own servers (update, release, download "
+    "endpoints) for this task, overriding the no-contact rule above for those hosts only: read-only requests "
+    "(GET/HEAD), for example to find and download the newest installer, saved under /workspace/downloads "
+    "(that is the operator's computer: {tasks}). Hosts already in scope: {scope}. To reach another host of the "
+    "program, add it to the task scope with your ARTEX tools; the operator approves it in the console first. "
+    "Never contact third-party services the program talks to (social networks, analytics, ad or AI APIs), and "
+    "send no credentials or tokens found in the binary to any host.")
+
+
+def create_task(c, file: Path, goal: str, name: str, mode: str = "static", profile_id: str = "",
+                own_net: bool = False, scope: list[str] | None = None) -> str:
     desc = (f"Reverse-engineering analysis ({mode}) of {file.name}. In the sandbox it is /workspace/{file.name}; "
             f"on the operator's host the same file is {TASKS_DIR}{os.sep}<task id>{os.sep}{file.name} (the original: {file}), "
             "readable by the host tools re-tools (file_info, detect_it_easy, strings, floss, capa, yara_scan, entropy_map, "
             "find_embedded, hexdump, radare2) and Ghidra Live. " + MODE_TEXT[mode])
+    scope = scope or []
+    if own_net:
+        desc += OWN_NET_TEXT.format(tasks=f"{TASKS_DIR}{os.sep}<task id>{os.sep}downloads",
+                                    scope=", ".join(scope) or "none yet")
     body = {"name": name, "description": desc, "goal": f"[targetless] {goal}", "timeout_seconds": 3 * 3600}
+    if own_net:
+        body["target_gate"] = True   # new hosts need the operator's approval in the console
     if profile_id:
         body["llm_profile_ids"] = [int(profile_id)]
     t = api(c, "POST", "/api/tasks", body)
     tid = str(t["id"])
+    for v in scope:
+        api(c, "POST", f"/api/tasks/{tid}/scope", {"kind": scope_kind(v), "value": v, "reason": "set by RE Start"})
     dst = TASKS_DIR / tid
     dst.mkdir(parents=True, exist_ok=True)
     shutil.copy2(file, dst / file.name)
@@ -607,8 +630,13 @@ def main() -> int:
         effort = ask("Effort", EFFORTS, "Claude Code setting")
         if effort not in EFFORTS:
             effort = ""
-        if not a.own and WIN:
-            a.own = ask("Is this your own program (may get network in the sandbox)?", ["y", "n"], "n") == "y"
+        if not a.own:
+            a.own = ask("Is this your own program (may get network / contact its own servers)?", ["y", "n"], "n") == "y"
+        if a.own and mode in ("auto", "dynamic"):
+            more = ask("Its own servers the agents may contact (e.g. github.com, comma separated; "
+                       "others only after your approval)", None, "none")
+            if more and more != "none":
+                a.scope = (a.scope or []) + [h.strip() for h in more.split(",") if h.strip()]
     if not goal or goal == "full security assessment":
         goal = DEFAULT_GOAL
     mode = mode or "static"
@@ -616,7 +644,19 @@ def main() -> int:
     profile_id = ensure_profile(c, model or "opus", effort or "") if (model or effort) else ""
     if a.own and WIN:
         say(workspace("trust", str(f), timeout=60))
-    tid = create_task(c, f, goal, a.name or f"{f.name} {mode} analysis", mode, profile_id)
+    own_net = bool(a.own) and mode in ("auto", "dynamic")
+    scope = [h for h in (a.scope or []) if h]
+    bad = [h for h in scope if blocked(h)]
+    if bad:
+        say(f"refused: {', '.join(bad)} may not be contacted here")
+        return 1
+    if scope and not own_net:
+        say("note: --scope for a file only applies with --own and --mode dynamic/auto; ignored")
+        scope = []
+    tid = create_task(c, f, goal, a.name or f"{f.name} {mode} analysis", mode, profile_id, own_net, scope)
+    if own_net:
+        say(f"the agents may contact the program's own servers read-only: {', '.join(scope) or 'none yet'}; "
+            "other hosts wait for your approval in the ARTEX console (Approvals)")
     say(f"task {tid} started for {f.name} ({mode}"
         + (f", {profile_name(model or 'opus', effort or '')}" if profile_id else ", ARTEX default profile")
         + f"): {ARTEX_URL}")
