@@ -9,7 +9,8 @@
     2. upgrades uv (winget)
     3. runs install-windows.ps1 -Update: Ghidra (SHA-256 from its release notes), Python
        tools, capa rules, GUI tools
-    4. updates ARTEX to its latest release (artex.ps1) when $Root\artex exists and Docker runs
+    4. updates ARTEX (artex.ps1: artex-claude merges new upstream releases, or the latest
+       release with -Engine upstream) when $Root\artex exists and Docker runs
   Each run writes a log to $Root\logs (the last 20 are kept).
 
   -Register adds a Task Scheduler task "re-env update" for the current user (daily at

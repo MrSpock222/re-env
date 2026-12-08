@@ -69,7 +69,7 @@ What the update does:
 | capa rules + FLIRT signatures | the tag matching the installed capa |
 | GUI tools | Windows: DIE, x64dbg, radare2, ImHex, Process Monitor/Explorer; macOS: Homebrew packages, DIE, ImHex, r2mcp. Replaced when the latest release differs from `versions.txt`. On Windows a tool that is open stays at its version until the next run. |
 | Skill | stays pinned to the reviewed commit; a manifest change merged here is installed by the next run |
-| ARTEX | latest release, see below |
+| ARTEX | artex-claude: newest upstream release merged by `claude/update.py`, last working build kept on a conflict; upstream engine: latest release. See below |
 
 ## ARTEX
 
@@ -85,13 +85,47 @@ powershell -ExecutionPolicy Bypass -File artex.ps1      # Windows
 bash artex.sh                                           # macOS
 ```
 
-The script clones the repository to `~/re-env/artex`, checks out the latest release tag,
-writes `.env` once (random database password and runner token), runs the prebuilt GHCR
-images of that release with the Docker Desktop overlay (named volumes, so the agent
-isolation self-test passes) and prints the one-time setup token. Open
-<http://localhost:8787> (bound to 127.0.0.1 only), enter the token, choose the console
-password, and add an LLM API key under **System, LLM**. Running the script again updates
-to the newest release; `-Stop` / `--stop` stops the stack.
+By default this installs **artex-claude**, our private fork
+[MrSpock222/artex-claude](https://github.com/MrSpock222/artex-claude): ARTEX with Claude Code
+as its engine and no LLM API. ARTEX keeps its own prompts, planner, workers, tools, guards,
+approvals, graph, findings and reports; every agent run is worked by Claude Code on this
+computer. How it works is in the fork's `claude/README.md`.
+
+The script clones the fork to `~/re-env/artex` (an existing ARTEX checkout is switched over;
+`.env`, the database and all data stay), writes `.env` once (random database password and
+runner token), merges a new upstream ARTEX release if there is one, builds all images from the
+checkout and starts ARTEX with `ARTEX_ENGINE=claude-code`, the Docker Desktop overlay and the
+Ghidra sidecar. On a fresh install it prints the one-time setup token: open
+<http://localhost:8787> (bound to 127.0.0.1 only), enter the token and choose the console
+password. Then connect Claude Code once (next section). From then on:
+
+- **Start a task in the ARTEX console** and the Claude Code launcher picks up every agent run
+  (goal decomposition, planner, workers, chat, reporter) and starts one headless Claude Code
+  process per run with ARTEX's own system prompt and launch message. Several runs work in
+  parallel, like ARTEX's own subagents.
+- ARTEX tools (Bash in the sandbox, facts, findings, ...) run inside ARTEX with its guards and
+  approvals. The re-env tools on this computer (re-tools, Ghidra Live) are available too.
+  Every call, from both, and Claude's notes show live in the console.
+- The launcher runs hidden: Windows scheduled task **re-env ARTEX Claude launcher** (at
+  logon), macOS LaunchAgent `com.re-env.artex-claude-launcher`. Log:
+  `~/re-env/logs/artex-claude-launcher.log`; per-run prompt, MCP config and transcript:
+  `~/re-env/artex-claude/runs/`. Settings (environment): `ARTEX_CLAUDE_MAX` (parallel runs,
+  default 4), `ARTEX_CLAUDE_MODEL`, `ARTEX_CLAUDE_HOST_MCP` (default `re-tools,ghidra-live`).
+- **Updates:** the nightly re-env update runs the script again. `claude/update.py` merges the
+  newest upstream release, runs the engine tests in Docker, rebuilds and restarts. On a merge
+  conflict, a failed test or build, or a failed health check it keeps or restores the last
+  working build (images tagged `:previous`). State: `~/re-env/artex-claude/update-state.json`,
+  log: `~/re-env/logs/artex-claude-update.log`.
+
+`-Stop` / `--stop` stops the stack and the launcher. `-Engine upstream` / `--engine upstream`
+switches back to the original ARTEX release (prebuilt GHCR images); its agents then need an
+LLM profile (API key) under **System, LLM**. The choice is remembered in
+`~/re-env/artex-claude/engine`.
+
+On Docker Desktop the original desktop overlay breaks sandbox Bash (`chdir to cwd
+("/workspace/i<N>") ... no such file`): ARTEX creates run directories in a volume while the
+runner mounts the host `./data/tasks` into the workers. artex-claude mounts the host folder
+into ARTEX as well.
 
 ### Claude Code drives ARTEX (MCP server `artex`)
 
@@ -107,22 +141,22 @@ bash artex.sh --connect-claude                                       # macOS
 ```
 
 It asks for the password (hidden), checks it against ARTEX and stores it in
-`~/re-env/artex/.claude-mcp`, readable by you only. Restart Claude Code. Tools: `status`,
-`list_tasks`, `get_task`, `create_task` (with scope), `add_scope`, `control_task`,
-`chat_with_task`, `list_findings`, `get_finding`, `update_finding`, `get_report`,
-`pending_approvals`, `decide_approval`, `list_traffic`, `get_exchange`, `send_request`
-(sent by ARTEX and recorded in its traffic log).
+`~/re-env/artex/.claude-mcp`, readable by you only, and starts the launcher, which uses the
+same file. Restart Claude Code. Tools: `status`, `list_tasks`, `get_task`, `create_task`
+(with scope), `add_scope`, `control_task`, `chat_with_task`, `list_findings`, `get_finding`,
+`update_finding`, `get_report`, `pending_approvals`, `decide_approval`, `list_traffic`,
+`get_exchange`, `send_request` (sent by ARTEX and recorded in its traffic log).
 
-This is the direction that works with a Claude subscription: Claude Code is the client and
-ARTEX the tool. ARTEX's own autonomous agents still need an LLM profile in ARTEX (an
-Anthropic API key, billed per use); a Claude subscription cannot serve as that backend.
-Without a profile, Claude Code plans and tests itself and uses ARTEX for scope, approvals,
-traffic recording, findings and reports.
+The Claude subscription is never used as an API for ARTEX: ARTEX hands each whole agent run
+to Claude Code, which runs its own agent loop locally and calls ARTEX's tools; there is no
+turn-by-turn proxying of the model.
 
 Reviewed 2026-12-08 (v0.7.1): install and update scripts download only from GitHub, Docker
 and the Go/Node sites (`get.docker.com` only on Linux); base images are pinned by digest.
 The runner container mounts the Docker socket to start the per-task sandboxes, so ARTEX
 has full control of Docker Desktop's VM: keep other sensitive containers off that engine.
+Sandbox containers have fixed names (`artex-worker-<task>`), so run only one ARTEX stack on
+a Docker engine.
 
 ## macOS
 
