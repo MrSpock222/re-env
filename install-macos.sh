@@ -118,7 +118,7 @@ if ! command -v brew >/dev/null; then
   exit 1
 fi
 mkdir -p "$ROOT" "$ROOT/apps" "$ROOT/ghidra-projects" "$ROOT/ghidra-live"
-cp "$HERE/re_mcp.py" "$HERE/ghidra_mcp.py" "$HERE/mcp_check.py" "$HERE/re-focus.sh" "$HERE/workspace.py" "$HERE/patch_pyghidra_gui.py" "$HERE/re_start.py" "$HERE/requirements.txt" "$ROOT/"
+cp "$HERE/re_mcp.py" "$HERE/ghidra_mcp.py" "$HERE/mcp_check.py" "$HERE/re-focus.sh" "$HERE/workspace.py" "$HERE/patch_pyghidra_gui.py" "$HERE/re_start.py" "$HERE/ghidra_follow.py" "$HERE/requirements.txt" "$ROOT/"
 chmod +x "$ROOT/re-focus.sh"
 
 say "Homebrew packages"
@@ -358,19 +358,25 @@ chmod +x "$HOME/Desktop/Ghidra Live (Claude).command" "$HOME/Desktop/Claude RE-P
 # --- Claude Code hooks: bring the window Claude works in to the front ---------------------
 # PreToolUse hooks in ~/.claude/settings.json (user scope). Entries of an earlier run are
 # replaced, everything else in the file is kept; a backup goes next to it.
+# PostToolUse hook ghidra_follow.py: after a Ghidra Live call on a function or address the
+# CodeBrowser jumps there, so you see what the agent reads (off: touch $ROOT/follow-off).
 SETTINGS="$HOME/.claude/settings.json"
 mkdir -p "$HOME/.claude"
 [ -f "$SETTINGS" ] && cp "$SETTINGS" "$SETTINGS.re-env.bak"
-if "$VENV/bin/python" - "$SETTINGS" "$ROOT/re-focus.sh" <<'PY'
+if "$VENV/bin/python" - "$SETTINGS" "$ROOT/re-focus.sh" "$VENV/bin/python" "$ROOT/ghidra_follow.py" <<'PY'
 import json, sys
 from pathlib import Path
-path, script = Path(sys.argv[1]), sys.argv[2]
+path, script, py, follow = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
 data = json.loads(path.read_text() or "{}") if path.exists() else {}
 pre = data.setdefault("hooks", {}).setdefault("PreToolUse", [])
 pre[:] = [e for e in pre if not any("re-focus.sh" in h.get("command", "") for h in e.get("hooks", []))]
 for matcher, target in (("mcp__ghidra-live__.*", "ghidra"), ("mcp__re-tools__.*", "log")):
     pre.append({"matcher": matcher, "hooks": [
         {"type": "command", "command": f'bash "{script}" --auto {target}', "timeout": 5}]})
+post = data["hooks"].setdefault("PostToolUse", [])
+post[:] = [e for e in post if not any("ghidra_follow.py" in h.get("command", "") for h in e.get("hooks", []))]
+post.append({"matcher": "mcp__ghidra-live__.*", "hooks": [
+    {"type": "command", "command": f'"{py}" "{follow}" hook', "timeout": 10}]})
 path.write_text(json.dumps(data, indent=2) + "\n")
 PY
 then

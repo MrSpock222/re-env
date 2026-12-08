@@ -136,7 +136,7 @@ function Install-Portable([string]$Name, [string]$Check, [string]$Repo, [string]
 
 New-Item -ItemType Directory -Force -Path $Root | Out-Null
 Read-Versions
-Copy-Item (Join-Path $Here 're_mcp.py'), (Join-Path $Here 'mcp_check.py'), (Join-Path $Here 'requirements.txt'), (Join-Path $Here 'skill-manifest.txt'), (Join-Path $Here 'workspace.py'), (Join-Path $Here 'workspace-agent.ps1'), (Join-Path $Here 'patch_pyghidra_gui.py'), (Join-Path $Here 're_start.py') $Root -Force
+Copy-Item (Join-Path $Here 're_mcp.py'), (Join-Path $Here 'mcp_check.py'), (Join-Path $Here 'requirements.txt'), (Join-Path $Here 'skill-manifest.txt'), (Join-Path $Here 'workspace.py'), (Join-Path $Here 'workspace-agent.ps1'), (Join-Path $Here 'patch_pyghidra_gui.py'), (Join-Path $Here 're_start.py'), (Join-Path $Here 'ghidra_follow.py') $Root -Force
 
 # --- uv (Python manager) ------------------------------------------------------
 # winget does not always put uv on the PATH of other processes (a scheduled task found none),
@@ -385,22 +385,28 @@ pause
 # to the front in the same spot. ARTEX launcher runs use the same settings, so their calls
 # show up too. Entries of an earlier run are replaced, everything else in the file is kept;
 # a backup goes next to it. Turn off: create $Root\focus-off.
+# PostToolUse hook ghidra_follow.py: after a Ghidra Live call on a function or address the
+# CodeBrowser jumps there, so you see what the agent reads (off: create $Root\follow-off).
 $Settings = Join-Path $HOME '.claude\settings.json'
 New-Item -ItemType Directory -Force -Path (Split-Path $Settings) | Out-Null
 if (Test-Path $Settings) { Copy-Item $Settings "$Settings.re-env.bak" -Force }
 $hookPy = @'
 import json, sys
 from pathlib import Path
-path, py, script = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+path, py, script, follow = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
 data = json.loads(path.read_text(encoding="utf-8") or "{}") if path.exists() else {}
 pre = data.setdefault("hooks", {}).setdefault("PreToolUse", [])
 pre[:] = [e for e in pre if not any("workspace.py" in h.get("command", "") for h in e.get("hooks", []))]
 pre.append({"matcher": "mcp__re-tools__.*|mcp__ghidra-live__.*", "hooks": [
     {"type": "command", "command": f'"{py}" "{script}" hook', "timeout": 20}]})
+post = data["hooks"].setdefault("PostToolUse", [])
+post[:] = [e for e in post if not any("ghidra_follow.py" in h.get("command", "") for h in e.get("hooks", []))]
+post.append({"matcher": "mcp__ghidra-live__.*", "hooks": [
+    {"type": "command", "command": f'"{py}" "{follow}" hook', "timeout": 10}]})
 path.write_text(json.dumps(data, indent=2) + chr(10), encoding="utf-8")
 '@
 $ErrorActionPreference = 'Continue'
-$hookPy | & $Py - $Settings $Py "$Root\workspace.py"
+$hookPy | & $Py - $Settings $Py "$Root\workspace.py" "$Root\ghidra_follow.py"
 $hookOk = $LASTEXITCODE -eq 0
 $ErrorActionPreference = 'Stop'
 if ($hookOk) { Say "workspace hook -> $Settings (turn off: create $Root\focus-off)" }
