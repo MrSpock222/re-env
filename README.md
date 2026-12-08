@@ -27,10 +27,12 @@ GitHub downloads are blocked in the cloud, so Ghidra comes from the pinned Docke
 layer of `blacktop/ghidra:12.2.0`; every file it shares with the official release zip
 was checked to be byte-identical (2026-12-03), and the build leftovers are skipped.
 
-The skill is fetched from raw.githubusercontent.com and installed only when every file
-matches the SHA-256 in `skill-manifest.txt` (reviewed 2026-12-03, v2.2.9). To take a newer
-version, review it and regenerate the manifest:
+The skill is fetched from raw.githubusercontent.com at a fixed commit and installed only
+when every file matches the SHA-256 in `skill-manifest.txt` (reviewed 2026-12-08, v2.2.10,
+commit `c0bc5dd`). To take a newer version, review its diff, set the commit in
+`install-windows.ps1`, `install-macos.sh` and `cloud-setup.sh`, and regenerate the manifest:
 `cd <skill dir> && find . -type f | sed 's|^./||' | sort | xargs sha256sum`.
+The nightly updates install it once the change is merged.
 
 ## Windows
 
@@ -41,6 +43,60 @@ powershell -ExecutionPolicy Bypass -File install-windows.ps1
 Everything goes to `%USERPROFILE%\re-env`, no admin rights needed. Existing MCP entries
 with the same names (`ghidra`, `ghidra-live`) are kept; pass `-Force` to replace them.
 `-SkipGui` installs only what Claude needs.
+
+## Updates (Windows and macOS)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File update-windows.ps1 -Register   # daily 04:00, Task Scheduler
+```
+
+```bash
+bash update-macos.sh --register                                         # daily 04:00, launchd
+```
+
+Each run pulls this repository, then runs the installer with `-Update` / `--update`, then
+updates ARTEX (if installed and Docker runs). Logs: `~/re-env/logs`. A run missed while the
+computer was off or asleep starts when it is back. `-At 05:30` / `--at 05:30` changes the
+time, `-Unregister` / `--unregister` removes the job, and running the script by hand updates
+right away.
+
+What the update does:
+
+| Part | How |
+|---|---|
+| Ghidra | latest release, only with the SHA-256 published in its release notes; skipped while Ghidra or pyghidra-mcp runs (a Claude Code session), retried next run. macOS rebuilds the decompiler. |
+| Python tools | newest release within the major version of each pin in `requirements.txt` (0.x: same minor). `mcp_check.py` then starts `re_mcp.py` and asks for an MCP `initialize` answer; if that or `pyghidra-mcp --help` fails, the pinned set goes back in. (mcp 2.0 removed `FastMCP`, which is why majors are not taken blindly.) |
+| capa rules + FLIRT signatures | the tag matching the installed capa |
+| GUI tools | Windows: DIE, x64dbg, radare2, ImHex, Process Monitor/Explorer; macOS: Homebrew packages, DIE, ImHex, r2mcp. Replaced when the latest release differs from `versions.txt`. On Windows a tool that is open stays at its version until the next run. |
+| Skill | stays pinned to the reviewed commit; a manifest change merged here is installed by the next run |
+| ARTEX | latest release, see below |
+
+## ARTEX
+
+[ARTEX](https://github.com/BaaRai/ARTEX) (AGPL-3.0) is a self-hosted AI penetration-testing
+console (Go, Docker Compose, PostgreSQL). Use it only against systems you own or are allowed
+in writing to test. Needs Docker Desktop.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File artex.ps1      # Windows
+```
+
+```bash
+bash artex.sh                                           # macOS
+```
+
+The script clones the repository to `~/re-env/artex`, checks out the latest release tag,
+writes `.env` once (random database password and runner token), runs the prebuilt GHCR
+images of that release with the Docker Desktop overlay (named volumes, so the agent
+isolation self-test passes) and prints the one-time setup token. Open
+<http://localhost:8787> (bound to 127.0.0.1 only), enter the token, choose the console
+password, and add an LLM API key under **System, LLM**. Running the script again updates
+to the newest release; `-Stop` / `--stop` stops the stack.
+
+Reviewed 2026-12-08 (v0.7.1): install and update scripts download only from GitHub, Docker
+and the Go/Node sites (`get.docker.com` only on Linux); base images are pinned by digest.
+The runner container mounts the Docker socket to start the per-task sandboxes, so ARTEX
+has full control of Docker Desktop's VM: keep other sensitive containers off that engine.
 
 ## macOS
 

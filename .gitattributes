@@ -1,0 +1,4 @@
+*.sh text eol=lf
+*.py text eol=lf
+skill-manifest.txt text eol=lf
+*.ps1 text eol=crlf

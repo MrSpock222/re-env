@@ -48,13 +48,13 @@ for p in sys.argv[1:]:
 EOF
 chmod +x /usr/local/bin/diec
 mkdir -p /opt/re-env/capa-sigs  # empty dir: pip capa ships no FLIRT sigs, PE scans need "-s <dir>"
-# Skill "reverse-engineering" from EncidXVII/claude-reverse-engineering-skill (v2.2.9, reviewed
-# 2026-12-03). Installed only if every file matches the reviewed SHA-256.
-R=https://raw.githubusercontent.com/encidxvii/claude-reverse-engineering-skill/main/skills/reverse-engineering
+# Skill "reverse-engineering" from EncidXVII/claude-reverse-engineering-skill (v2.2.10, reviewed
+# 2026-12-08). Installed only if every file matches the reviewed SHA-256.
+R=https://raw.githubusercontent.com/encidxvii/claude-reverse-engineering-skill/c0bc5ddbca265ce82b13404fd21d91f621ee1fc7/skills/reverse-engineering
 S=/root/.claude/skills/reverse-engineering
 if [ ! -f "$S/SKILL.md" ] && rm -rf /tmp/re-skill && mkdir -p /tmp/re-skill && cd /tmp/re-skill; then
   cat > manifest <<'EOF'
-b310fa75be8b43bb974a6566973a5c3acca66b3b3a334f3f745d552c29a4a3f8  SKILL.md
+26d8392bd16707db06978d01ca6a4279f9e193096bdd612cc95136955b8ce6f2  SKILL.md
 e82b0711ae74a41e31ab7846fc255f051e218ec004aa9dd523dfc1ad243c9bd4  assets/findings-template.md
 b2ae79b84fd842c5609d9252b0e6c41a3a902f70bf84439e566ce6771cd7c37c  references/android.md
 6a433b9d5f02a11a472e2b2567c2aed87e043997b6db5169b0c2d89b4b36dc54  references/diffing.md
@@ -70,12 +70,12 @@ ae04db0899317ec87a88d2d0ef8ef8b0aec78529385b17cbe9679f01577ae3b7  references/mal
 8dd81d564deea19a66ea4bda096363c88cca381e79da4881752c6a9f1ee062d6  references/tools.md
 11d3e379e22f1042d7663c2898d692f6885dae096e8e0173795af26e9a9671bb  references/web-apis-protocols.md
 61a73d8854668e80170e44752edc5d06dd090576eaef8af731c036897469a153  references/workflow.md
-71c83a34824bf3869df4730b06d3421fcd53363270975caab0358df9266a15b2  scripts/app_inspect.py
-8ecf521fae55fb7aa3778e754361892c395d98b8ab4f0da4604d08c2585be886  scripts/check_tools.py
-6d32bd6f66dc68a92c47c44eee69a12dbc09137616103029ad690ff9944589b0  scripts/extract_endpoints.py
+1fb06e4e7e574956b237d552843f9ee4773e5079d9c43c91ee685222d003db89  scripts/app_inspect.py
+4678581a30c232c653a0451b0449b36608ffe2eb4d819d3fa7c682a75013ffc7  scripts/check_tools.py
+b2e06d3a224e8b8d575d34600d679459ba800eda5c3d4bb9da7038e6fa92458a  scripts/extract_endpoints.py
 35831d49fb04437c59dca912403e2bc175a105ce4a99ef3511f0cd48f0b20768  scripts/ghidra/DecompileExport.java
 8167fd7f118d5236f67bd114b7fe8091c350129a878358bd458a6412a9a986ba  scripts/ghidra/decompile_export.py
-a72135a30b325e005eb2ac613082b0331aeb26aea3fb0ca545142528e26b2bad  scripts/triage.py
+f83663a8954b3af930fdd14518673f514aaf8fc4f17444e0204fdccd2380fdda  scripts/triage.py
 EOF
   ok=1
   while read -r _ f; do
