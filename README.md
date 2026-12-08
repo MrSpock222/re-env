@@ -154,4 +154,19 @@ repairs an older install (app registration, MCP entries that changed).
 3. In Claude Code, the `ghidra-live` tools (`open_program_in_gui`, `goto`, ...) move the
    Ghidra window while you watch.
 
+### Window in front (macOS)
+
+Whatever Claude works in comes to the front, so you can watch it:
+
+- Claude Code hooks (added to `~/.claude/settings.json` by the installer) run
+  `~/re-env/re-focus.sh` before every `ghidra-live` call (raises Ghidra Live) and every
+  `re-tools` call (raises the Claude RE-Protokoll window).
+- The `re-tools` tool `show_window` raises or starts a window on request: `ghidra`, `log`,
+  `die` or `imhex` (the last two open a file when given a path). The server tells Claude
+  to use it when it switches tools.
+- The first time, macOS asks whether your terminal may control "System Events" and
+  "Terminal": allow both (System Settings > Privacy & Security > Automation).
+- To stop the automatic focus: `touch ~/re-env/focus-off` (delete the file to turn it on
+  again). The hooks then do nothing; `show_window` still works.
+
 Restart Claude Code after installing so it picks up the MCP servers (`claude mcp list`).

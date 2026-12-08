@@ -36,7 +36,14 @@ for _extra in (HOME_DIR / "radare2" / "bin", HOME_DIR / "radare2"):
         os.environ["PATH"] = f"{_extra}{os.pathsep}{os.environ.get('PATH', '')}"
         break
 
-mcp = FastMCP("re-tools", log_level="WARNING")
+INSTRUCTIONS = """The user watches the analysis live on this machine. On macOS, bring the
+window you are about to work in to the front with show_window: "ghidra" before you use
+ghidra-live tools, "die" or "imhex" (with path) when you look at a file in Detect It
+Easy or ImHex, "log" when you go back to re-tools analysis. Claude Code hooks installed
+by re-env raise Ghidra Live and the log window automatically on each call as well.
+Write interim findings with live_note so they appear in the log window."""
+
+mcp = FastMCP("re-tools", instructions=INSTRUCTIONS, log_level="WARNING")
 
 
 # ---------------------------------------------------------------- live log
@@ -108,6 +115,25 @@ def live_note(text: str) -> str:
     """Write a short note (e.g. an interim finding, in the user's language) to the live log."""
     _log(f"# {text}")
     return "noted"
+
+
+@mcp.tool()
+@logged
+def show_window(app: str, path: str = "") -> str:
+    """Bring a GUI window to the front so the user can watch (macOS). `app`: "ghidra"
+    (Ghidra Live; started from its desktop launcher if not running), "log" (the
+    Claude RE-Protokoll window; opened if needed), "die" or "imhex" (opens `path`
+    in that app when given)."""
+    script = HOME_DIR / "re-focus.sh"
+    if sys.platform != "darwin":
+        return "show_window works on macOS only"
+    if not script.is_file():
+        return f"{script} is missing: run install-macos.sh again"
+    args = ["bash", str(script), "--start", app]
+    if path:
+        args.append(str(_file(path)))
+    r = _run(args, 60)
+    return (r.stdout.strip() or r.stderr.strip() or "done")
 
 
 @mcp.tool()
