@@ -253,6 +253,15 @@ Resize or move it as you like; it is not moved again.
   `file_info`, `strings`, `capa`, ..., ImHex for `hexdump`. A Claude Code hook (added to
   `~/.claude/settings.json` by the installer) does this before each call, also for the runs
   of the ARTEX launcher. It only acts while the workspace is open.
+- Live in ImHex: for `hexdump` ImHex selects exactly the bytes Claude reads and scrolls
+  there (ImHex `--select`, forwarded to the running ImHex), so you see the same spot. The
+  workspace agent keeps following a tool's window while it starts (ImHex shows a splash
+  window first) and brings the real one to the front. ImHex in the sandbox gets seeded
+  settings (no first-start wizard, no server contact, no pattern pop-up), so it opens
+  straight into the file. On macOS a `hexdump` opens ImHex the same way (hook
+  `workspace.py hook` for `mcp__re-tools__hexdump`).
+- The host copies a newer `workspace-agent.ps1` into the sandbox share and the agent hands
+  over to it by itself, so updates need no sandbox restart (from this version on).
 - `ghidra-live` calls bring Ghidra Live (on the host, Claude drives it over MCP) to the front
   in the same spot as the sandbox window.
 - `show_window` opens a tool on request: `die`, `imhex`, `x64dbg`, `x32dbg`, `procmon`,

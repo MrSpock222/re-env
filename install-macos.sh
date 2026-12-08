@@ -373,6 +373,10 @@ pre[:] = [e for e in pre if not any("re-focus.sh" in h.get("command", "") for h 
 for matcher, target in (("mcp__ghidra-live__.*", "ghidra"), ("mcp__re-tools__.*", "log")):
     pre.append({"matcher": matcher, "hooks": [
         {"type": "command", "command": f'bash "{script}" --auto {target}', "timeout": 5}]})
+pre[:] = [e for e in pre if not any("workspace.py" in h.get("command", "") for h in e.get("hooks", []))]
+# a hexdump Claude reads opens in ImHex with those bytes selected
+pre.append({"matcher": "mcp__re-tools__hexdump", "hooks": [
+    {"type": "command", "command": f'"{py}" "{Path(follow).parent / "workspace.py"}" hook', "timeout": 60}]})
 post = data["hooks"].setdefault("PostToolUse", [])
 post[:] = [e for e in post if not any("ghidra_follow.py" in h.get("command", "") for h in e.get("hooks", []))]
 post.append({"matcher": "mcp__ghidra-live__.*", "hooks": [

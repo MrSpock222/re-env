@@ -20,8 +20,9 @@ macOS: there is no Windows Sandbox. The same tools (Detect It Easy, ImHex, Ghidr
 open in front through re-focus.sh and are placed on the right half of the screen.
 
   python workspace.py start [--network]     open the workspace (Windows: the sandbox)
-  python workspace.py show TOOL [FILE] [--network]
-                                            bring TOOL to the front, with FILE
+  python workspace.py show TOOL [FILE] [--network] [--select START END]
+                                            bring TOOL to the front, with FILE;
+                                            imhex: select (and scroll to) bytes START..END
                                             TOOL: die, imhex, x64dbg, x32dbg, procmon, procexp,
                                                   explorer (sandbox), ghidra, log (host)
   python workspace.py hook                  called with a tool call as JSON on stdin (Claude
@@ -32,6 +33,10 @@ open in front through re-focus.sh and are placed on the right half of the screen
                                             files only; the user decides this, not Claude)
   python workspace.py untrust FILE
   python workspace.py status
+
+The hook follows Claude live: a re-tools hexdump call opens the file in ImHex and selects
+the bytes Claude reads (ImHex scrolls there), the other re-tools calls bring Detect It Easy
+to the front with the file, Ghidra Live calls bring Ghidra to the front.
 
 Touch ~/re-env/focus-off to turn the automatic part (hook) off.
 """
@@ -176,12 +181,29 @@ if os.name == "nt":
         x, y, w, hh = rect
         user32.SetWindowPos(h, 0, x, y, w, hh, 0x0040)  # SWP_SHOWWINDOW
 
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
     def front(h) -> None:
+        """Brings h to the front even from a background process (a hook): Windows only lets
+        the foreground thread change the foreground, so attach to it for the call."""
+        if not h:
+            return
         if user32.IsIconic(h):
             user32.ShowWindow(h, 9)
-        user32.keybd_event(0x12, 0, 0, 0)
-        user32.keybd_event(0x12, 0, 2, 0)
-        user32.SetForegroundWindow(h)
+        fg = user32.GetForegroundWindow()
+        me = kernel32.GetCurrentThreadId()
+        other = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+        attached = bool(other and other != me and user32.AttachThreadInput(me, other, True))
+        try:
+            user32.keybd_event(0x12, 0, 0, 0)
+            user32.keybd_event(0x12, 0, 2, 0)
+            user32.BringWindowToTop(h)
+            user32.SetForegroundWindow(h)
+            if user32.GetForegroundWindow() != h:
+                user32.SwitchToThisWindow(h, True)
+        finally:
+            if attached:
+                user32.AttachThreadInput(me, other, False)
 
     def write_wsb(network: bool = False) -> None:
         maps = []
@@ -298,7 +320,8 @@ if os.name == "nt":
             shutil.copy2(p, dst)
         return rf"C:\share\targets\{dst.name}"
 
-    def show(tool: str, file: str = "", auto: bool = False, network: bool = False) -> str:
+    def show(tool: str, file: str = "", auto: bool = False, network: bool = False,
+             select: list[int] | None = None) -> str:
         tool = tool.lower()
         if tool in ("ghidra", "log"):
             h = find_window("CodeBrowser", "Ghidra") if tool == "ghidra" else find_window("RE-Protokoll", "re-tools log")
@@ -335,12 +358,20 @@ if os.name == "nt":
             st["net_until"] = time.time() + NET_MINUTES * 60
             save_state(st)
         inner = copy_in(file) if file else ""
+        agent = SHARE / "workspace-agent.ps1"
+        if not agent.is_file() or agent.read_bytes() != AGENT.read_bytes():
+            shutil.copy(AGENT, agent)   # new mtime: a running agent hands over to the new one by itself
+            time.sleep(3)
         INBOX.mkdir(parents=True, exist_ok=True)
         tmp = INBOX / f"{time.time_ns()}.tmp"
-        tmp.write_text(json.dumps({"tool": tool, "file": inner}), encoding="utf-8")
+        cmd = {"tool": tool, "file": inner}
+        if select and tool == "imhex":
+            cmd["select"] = [int(select[0]), int(select[1])]
+        tmp.write_text(json.dumps(cmd), encoding="utf-8")
         tmp.rename(tmp.with_suffix(".json"))
         front(sandbox_window())
-        return f"{tool} in front in the workspace" + (f" with {Path(file).name}" if file else "") + note
+        return (f"{tool} in front in the workspace" + (f" with {Path(file).name}" if file else "")
+                + (f", bytes {select[0]:#x}-{select[1]:#x} selected" if "select" in cmd else "") + note)
 
     def agent_status() -> dict:
         try:
@@ -387,22 +418,51 @@ end tell''')
     def stop() -> str:
         return "nothing to stop on macOS"
 
-    def show(tool: str, file: str = "", auto: bool = False, network: bool = False) -> str:
+    def _imhex_bin() -> str:
+        for a in (ROOT / "apps" / "ImHex.app", Path("/Applications/ImHex.app"), Path.home() / "Applications" / "ImHex.app"):
+            b = a / "Contents" / "MacOS" / "imhex"
+            if b.is_file():
+                return str(b)
+        return ""
+
+    def show(tool: str, file: str = "", auto: bool = False, network: bool = False,
+             select: list[int] | None = None) -> str:
         tool = tool.lower()
         if tool not in ("die", "imhex", "ghidra", "log"):
             return f"{tool}: not available as a workspace tool on macOS"
-        args = ["bash", str(FOCUS), "--auto" if auto else "--start", tool] + ([file] if file else [])
-        r = subprocess.run(args, capture_output=True, text=True, timeout=90, input="{}" if auto else None)
+        # a hexdump the agent reads opens ImHex even when it is not running yet
+        mode = "--start" if (not auto or (tool == "imhex" and select)) else "--auto"
+        args = ["bash", str(FOCUS), mode, tool] + ([file] if file else [])
+        r = subprocess.run(args, capture_output=True, text=True, timeout=90, input="{}" if mode == "--auto" else None)
         time.sleep(1)
+        out = (r.stdout or r.stderr or "done").strip()
+        if tool == "imhex" and select and _imhex_bin():
+            time.sleep(2)   # a fresh ImHex needs a moment before it takes forwarded commands
+            # a second imhex hands --select to the running instance, which scrolls there
+            subprocess.run([_imhex_bin(), "--select", str(int(select[0])), str(int(select[1]))],
+                           capture_output=True, timeout=30)
+            out += f", bytes {select[0]:#x}-{select[1]:#x} selected"
         if tool != "log":
             _right_half_front()
-        return (r.stdout or r.stderr or "done").strip()
+        return out
 
     def status() -> str:
         return json.dumps({"platform": "macOS", "focus_off": (ROOT / "focus-off").exists()})
 
 
 # --------------------------------------------------------------------------- hook
+def select_for_call(name: str, inp: dict) -> list[int] | None:
+    """[first, last] byte a re-tools hexdump call reads, for ImHex to select, or None."""
+    if not name.endswith("__hexdump") or not isinstance(inp, dict):
+        return None
+    try:
+        off = int(inp.get("offset") or 0)
+        n = max(1, min(int(inp.get("length") or 256), 4096))
+    except (TypeError, ValueError):
+        return None
+    return [max(0, off), max(0, off) + n - 1]
+
+
 def tool_for_call(name: str, inp: dict) -> tuple[str, str] | None:
     """(workspace tool, file) for a Claude tool call, or None."""
     if name.startswith(("mcp__ghidra-live__", "mcp__ghidra__")):
@@ -431,21 +491,29 @@ def hook() -> str:
         ev = json.loads(sys.stdin.read() or "{}")
     except ValueError:
         return "no tool call"
-    pick = tool_for_call(ev.get("tool_name") or ev.get("name") or "", ev.get("tool_input") or ev.get("input") or {})
+    name, inp = ev.get("tool_name") or ev.get("name") or "", ev.get("tool_input") or ev.get("input") or {}
+    pick = tool_for_call(name, inp)
     if not pick:
         return "nothing to show"
+    sel = select_for_call(name, inp) if pick[0] == "imhex" else None
+    key = list(pick) + (sel or [])
     st = load_state()
-    if st.get("last") == list(pick) and time.time() - st.get("last_t", 0) < 20:
+    if st.get("last") == key and time.time() - st.get("last_t", 0) < 20:
         return "already in front"
-    st.update(last=list(pick), last_t=time.time())
+    st.update(last=key, last_t=time.time())
     save_state(st)
-    return show(pick[0], pick[1], auto=True)
+    return show(pick[0], pick[1], auto=True, select=sel)
 
 
 def main() -> None:
     a = sys.argv[1:]
     network = "--network" in a
     a = [x for x in a if x != "--network"]
+    select = None
+    if "--select" in a:
+        i = a.index("--select")
+        select = [int(a[i + 1], 0), int(a[i + 2], 0)]
+        del a[i:i + 3]
     if not a or a[0] in ("-h", "--help"):
         print(__doc__)
         return
@@ -457,7 +525,7 @@ def main() -> None:
         elif a[0] == "status":
             print(status())
         elif a[0] == "show" and len(a) >= 2:
-            print(show(a[1], a[2] if len(a) > 2 else "", network=network))
+            print(show(a[1], a[2] if len(a) > 2 else "", network=network, select=select))
         elif a[0] == "net" and len(a) == 2 and a[1] in ("on", "off"):
             print(net(a[1] == "on"))
         elif a[0] in ("trust", "untrust") and len(a) == 2:
