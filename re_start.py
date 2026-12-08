@@ -3,11 +3,23 @@ analysis in ARTEX (artex-claude) and stays in the middle while it runs.
 
   python re_start.py                       check and start everything, then show status
   python re_start.py FILE [options]        ... and analyse FILE as an ARTEX task
-      --goal TEXT     what to find out (default: full static security assessment)
-      --name TEXT     task name (default: "<file> static analysis")
+      --goal TEXT     what to find out (default: full security assessment)
+      --mode static|dynamic
+                      static (default): the file is never run. dynamic: it may run, but
+                      only isolated (ARTEX's sandbox container, or the offline Windows
+                      Sandbox with x64dbg / Procmon / Process Explorer), never on the host
+      --model M       opus, sonnet, fable, haiku or a model id (default: ARTEX's default
+                      profile, i.e. Opus)
+      --effort E      low, medium, high, xhigh, max (default: your Claude Code setting)
+      --name TEXT     task name (default: "<file> <mode> analysis")
       --own           FILE is your own program: put it on the workspace trusted list
                       (the sandbox may then get network when a step asks for it)
       --no-watch      start the task and exit
+  Started without --goal/--mode/--model/--effort in a console (the desktop icon), it asks
+  for them; Enter keeps the default.
+  python re_start.py --profiles            create the Claude Code model/effort profiles
+                                           in ARTEX (also done by every start), so the
+                                           ARTEX console offers them per task as well
   python re_start.py --watch TASK_ID       stay in the middle of a running task
 
 What it makes sure of, in this order (Windows and macOS):
@@ -23,7 +35,12 @@ While a task runs it is the middleman: every 30 s it checks the tools again and 
 back whatever fell over (Docker, ARTEX, launcher, Ghidra Live), so the next agent run has
 every tool again (the launcher tells a run when a tool is still missing), and prints
 progress, new findings and the final result. Results travel between the agents through
-ARTEX itself (facts, findings, worker traces, the shared Ghidra project). Static analysis only: the file is copied, never run.
+ARTEX itself (facts, findings, worker traces, the shared Ghidra project).
+
+Model and effort are ARTEX LLM profiles ("Claude Code - Opus 5.5 - high", ...): the task
+gets the chosen profile, and the artex-claude launcher runs that task's agents with its
+model and effort. In the ARTEX console pick the same profiles under the task's LLM
+settings; write the mode (static/dynamic) into the task description there.
 """
 from __future__ import annotations
 
@@ -50,9 +67,27 @@ MAC = sys.platform == "darwin"
 PY = sys.executable
 COMPOSE = ["docker-compose.yml", "docker-compose.desktop.yml", "docker-compose.ghidra.yml", "docker-compose.claude.yml"]
 DEFAULT_GOAL = (
-    "Produce a static security assessment of the binary: toolchain, packing/obfuscation, embedded resources, "
+    "Produce a security assessment of the binary: toolchain, packing/obfuscation, embedded resources, "
     "network endpoints, how it stores credentials/tokens/secrets, update and signing mechanism, exposed "
     "IPC/command surface, and record every security-relevant weakness as a finding with evidence.")
+MODELS = {  # choice -> (model id, label)
+    "opus": ("claude-opus-5-5", "Opus 5.5"),
+    "sonnet": ("claude-sonnet-5-5", "Sonnet 5.5"),
+    "fable": ("claude-fable-5-2", "Fable 5.2"),
+    "haiku": ("claude-haiku-5-5", "Haiku 5.5"),
+}
+EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+# offered in the ARTEX console from the start
+STANDARD_PROFILES = [("opus", "medium"), ("opus", "high"), ("opus", "max"), ("sonnet", "medium"),
+                     ("sonnet", "high"), ("fable", "high"), ("haiku", "low")]
+MODE_TEXT = {
+    "static": ("Static analysis only: never execute the binary, no debugger, no network targets, do not contact "
+               "any host it references."),
+    "dynamic": ("Dynamic analysis is allowed, but only isolated: run the binary only inside ARTEX's sandbox container "
+                "(if it can run there) or inside the offline Windows workspace sandbox via the re-tools show_window "
+                "tools x64dbg, procmon and procexp (the operator watches and interacts there). Never run it on the "
+                "operator's host. No network targets; do not contact any host it references."),
+}
 
 
 def say(msg: str) -> None:
@@ -285,14 +320,61 @@ def api(c, method: str, path: str, body=None):
         return text
 
 
-def create_task(c, file: Path, goal: str, name: str) -> str:
-    desc = (f"Static reverse-engineering analysis of {file.name}. In the sandbox it is /workspace/{file.name}; "
+def profile_name(model: str, effort: str) -> str:
+    label = MODELS[model][1] if model in MODELS else model
+    return f"Claude Code - {label} - {effort or 'default effort'}"
+
+
+def ensure_profile(c, model: str, effort: str, profiles: list | None = None) -> str:
+    """ARTEX LLM profile for this model/effort (created when missing); returns its id.
+    Under artex-claude no profile ever calls an API: the launcher reads model and effort."""
+    model_id = MODELS[model][0] if model in MODELS else model
+    name = profile_name(model, effort)
+    if profiles is None:
+        profiles = (api(c, "GET", "/api/llm/profiles") or {}).get("profiles") or []
+    for p in profiles:
+        if p.get("name") == name or (p.get("model") == model_id and (p.get("reasoning_effort") or "") == effort
+                                     and str(p.get("name", "")).startswith("Claude Code")):
+            return str(p["id"])
+    r = api(c, "POST", "/api/llm/profiles", {"name": name, "format": "anthropic", "model": model_id,
+                                             "reasoning_effort": effort, "streaming": True})
+    return str(r["id"])
+
+
+def ensure_standard_profiles(c) -> str:
+    profiles = (api(c, "GET", "/api/llm/profiles") or {}).get("profiles") or []
+    before = len(profiles)
+    for m, e in STANDARD_PROFILES:
+        ensure_profile(c, m, e, profiles)
+    after = len((api(c, "GET", "/api/llm/profiles") or {}).get("profiles") or [])
+    return "ok" if after == before else f"created {after - before}"
+
+
+def ask(prompt: str, choices: list[str] | None = None, default: str = "") -> str:
+    hint = f" [{'/'.join(choices)}]" if choices else ""
+    while True:
+        try:
+            v = input(f"{prompt}{hint} (Enter = {default or 'default'}): ").strip()
+        except EOFError:
+            return default
+        if not v:
+            return default
+        if not choices or v.lower() in choices:
+            return v.lower() if choices else v
+        if choices and v.isdigit() and 1 <= int(v) <= len(choices):
+            return choices[int(v) - 1]
+        print(f"  choose one of: {', '.join(choices)}")
+
+
+def create_task(c, file: Path, goal: str, name: str, mode: str = "static", profile_id: str = "") -> str:
+    desc = (f"Reverse-engineering analysis ({mode}) of {file.name}. In the sandbox it is /workspace/{file.name}; "
             f"on the operator's host the same file is {TASKS_DIR}{os.sep}<task id>{os.sep}{file.name} (the original: {file}), "
             "readable by the host tools re-tools (file_info, detect_it_easy, strings, floss, capa, yara_scan, entropy_map, "
-            "find_embedded, hexdump, radare2) and Ghidra Live. Static analysis only: never execute the binary, no debugger, "
-            "no network targets, do not contact any host it references.")
-    t = api(c, "POST", "/api/tasks", {"name": name, "description": desc, "goal": f"[targetless] {goal}",
-                                      "timeout_seconds": 3 * 3600})
+            "find_embedded, hexdump, radare2) and Ghidra Live. " + MODE_TEXT[mode])
+    body = {"name": name, "description": desc, "goal": f"[targetless] {goal}", "timeout_seconds": 3 * 3600}
+    if profile_id:
+        body["llm_profile_ids"] = [int(profile_id)]
+    t = api(c, "POST", "/api/tasks", body)
     tid = str(t["id"])
     dst = TASKS_DIR / tid
     dst.mkdir(parents=True, exist_ok=True)
@@ -345,7 +427,11 @@ def watch(tid: str) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("file", nargs="?")
-    ap.add_argument("--goal", default=DEFAULT_GOAL)
+    ap.add_argument("--goal")
+    ap.add_argument("--mode", choices=["static", "dynamic"])
+    ap.add_argument("--model", help="opus, sonnet, fable, haiku or a model id")
+    ap.add_argument("--effort", choices=EFFORTS)
+    ap.add_argument("--profiles", action="store_true", help="create the model/effort profiles in ARTEX")
     ap.add_argument("--name")
     ap.add_argument("--own", action="store_true")
     ap.add_argument("--no-watch", action="store_true")
@@ -354,6 +440,12 @@ def main() -> int:
     if not preflight():
         say("the suite is not ready (see !! above)")
         return 1
+    try:
+        say(f"ARTEX model/effort profiles: {ensure_standard_profiles(client())}")
+    except Exception as e:  # noqa: BLE001
+        say(f"ARTEX model/effort profiles: {e}")
+    if a.profiles:
+        return 0
     if a.watch:
         watch(a.watch)
         return 0
@@ -364,10 +456,29 @@ def main() -> int:
     if not f.is_file():
         say(f"{f} not found")
         return 1
+    interactive = sys.stdin.isatty() and not any([a.goal, a.mode, a.model, a.effort])
+    goal, mode, model, effort = a.goal, a.mode, a.model, a.effort
+    if interactive:
+        print(f"\nNew analysis of {f.name}")
+        goal = ask("What should be found out? (task / goal)", None, "full security assessment")
+        mode = ask("Mode", ["static", "dynamic"], "static")
+        model = ask("Model", list(MODELS), "opus")
+        effort = ask("Effort", EFFORTS, "Claude Code setting")
+        if effort not in EFFORTS:
+            effort = ""
+        if not a.own and WIN:
+            a.own = ask("Is this your own program (may get network in the sandbox)?", ["y", "n"], "n") == "y"
+    if not goal or goal == "full security assessment":
+        goal = DEFAULT_GOAL
+    mode = mode or "static"
+    c = client()
+    profile_id = ensure_profile(c, model or "opus", effort or "") if (model or effort) else ""
     if a.own and WIN:
         say(workspace("trust", str(f), timeout=60))
-    tid = create_task(client(), f, a.goal, a.name or f"{f.name} static analysis")
-    say(f"task {tid} started for {f.name}: {ARTEX_URL}")
+    tid = create_task(c, f, goal, a.name or f"{f.name} {mode} analysis", mode, profile_id)
+    say(f"task {tid} started for {f.name} ({mode}"
+        + (f", {profile_name(model or 'opus', effort or '')}" if profile_id else ", ARTEX default profile")
+        + f"): {ARTEX_URL}")
     if WIN:
         say("workspace: " + workspace("show", "die", str(f), timeout=120))
     if not a.no_watch:
