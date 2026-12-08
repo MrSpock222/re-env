@@ -6,7 +6,7 @@
 #      version arrive first
 #   2. runs install-macos.sh --update: Homebrew packages, Ghidra (SHA-256 from its release
 #      notes), Python tools, capa rules, DIE and ImHex, r2mcp
-#   3. updates ARTEX to its latest release (artex.sh) when ~/re-env/artex exists and Docker runs
+#   3. updates ARTEX (artex.sh: artex-claude merges new upstream releases, or the latest release with --engine upstream) when ~/re-env/artex exists and Docker runs
 # Each run writes a log to ~/re-env/logs (the last 20 are kept).
 #
 # Usage: bash update-macos.sh [--no-artex]
