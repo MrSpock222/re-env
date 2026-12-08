@@ -118,7 +118,7 @@ if ! command -v brew >/dev/null; then
   exit 1
 fi
 mkdir -p "$ROOT" "$ROOT/apps" "$ROOT/ghidra-projects" "$ROOT/ghidra-live"
-cp "$HERE/re_mcp.py" "$HERE/ghidra_mcp.py" "$HERE/mcp_check.py" "$HERE/re-focus.sh" "$HERE/workspace.py" "$HERE/patch_pyghidra_gui.py" "$HERE/requirements.txt" "$ROOT/"
+cp "$HERE/re_mcp.py" "$HERE/ghidra_mcp.py" "$HERE/mcp_check.py" "$HERE/re-focus.sh" "$HERE/workspace.py" "$HERE/patch_pyghidra_gui.py" "$HERE/re_start.py" "$HERE/requirements.txt" "$ROOT/"
 chmod +x "$ROOT/re-focus.sh"
 
 say "Homebrew packages"
@@ -346,7 +346,16 @@ printf '\033]0;Claude RE-Protokoll\007'
 tty > "$ROOT/.log-tty"; trap 'rm -f "$ROOT/.log-tty"' EXIT
 touch "$ROOT/claude-live.log"; tail -n 40 -f "$ROOT/claude-live.log"
 EOF
-chmod +x "$HOME/Desktop/Ghidra Live (Claude).command" "$HOME/Desktop/Claude RE-Protokoll.command"
+cat > "$HOME/Desktop/RE Start (Claude).command" <<EOF
+#!/bin/bash
+printf '\033]0;RE Start (Claude)\007'
+# Checks and starts the whole suite (Docker, ARTEX, launcher, re-tools, Ghidra Live, log
+# window). Analyse a file: python3 ~/re-env/re_start.py FILE  (or type its path below).
+"$VENV/bin/python" "$ROOT/re_start.py"
+read -r -p "File to analyse (Enter = none): " F
+[ -n "\$F" ] && "$VENV/bin/python" "$ROOT/re_start.py" "\$F"
+EOF
+chmod +x "$HOME/Desktop/Ghidra Live (Claude).command" "$HOME/Desktop/Claude RE-Protokoll.command" "$HOME/Desktop/RE Start (Claude).command"
 
 # --- Claude Code hooks: bring the window Claude works in to the front ---------------------
 # PreToolUse hooks in ~/.claude/settings.json (user scope). Entries of an earlier run are
