@@ -17,6 +17,8 @@ const { buildJobs, taskFromLine, isUrl } = require('./jobs');
 
 const PLATFORM = P.WIN ? 'windows' : P.MAC ? 'macos' : 'linux';
 const DEMO = process.env.KZ_DEMO === '1'; // tests: no Python, no suite
+// tests on a machine where the real app runs: own settings and own single-instance lock
+if (process.env.KZ_USER_DATA) app.setPath('userData', process.env.KZ_USER_DATA);
 // Window capture of occluded windows on Windows goes through Windows.Graphics.Capture.
 app.commandLine.appendSwitch('enable-features', 'AllowWgcWindowCapturer,AllowWgcScreenCapturer');
 

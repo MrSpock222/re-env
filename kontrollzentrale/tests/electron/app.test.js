@@ -28,8 +28,11 @@ function fakeRoot() {
 
 test('the app starts, talks to the suite and fills the window', { timeout: 180000 }, async () => {
   const root = fakeRoot();
-  const env = { ...process.env, RE_ENV_HOME: root, KZ_NO_AUTOCHECK: '1', ARTEX_URL: 'http://127.0.0.1:9' };
-  const opts = process.env.KZ_APP ? { executablePath: process.env.KZ_APP, env } : { args: [APP_DIR], env };
+  // own settings dir: on a self-hosted runner the real app may be open, its lock and settings stay untouched
+  const env = { ...process.env, RE_ENV_HOME: root, KZ_USER_DATA: path.join(root, 'user-data'), KZ_NO_AUTOCHECK: '1', ARTEX_URL: 'http://127.0.0.1:9' };
+  // Linux CI (server, xvfb): Chromium's sandbox needs a setuid helper or user namespaces
+  const flags = process.env.KZ_NO_SANDBOX === '1' ? ['--no-sandbox'] : [];
+  const opts = process.env.KZ_APP ? { executablePath: process.env.KZ_APP, args: flags, env } : { args: [...flags, APP_DIR], env };
   const app = await electron.launch({ ...opts, timeout: 90000 });
   const errors = [];
   try {
