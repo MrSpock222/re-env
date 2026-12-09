@@ -109,7 +109,7 @@ once more after it.
   path (Windows: every drive read-only at `/host/<letter>`, Ghidra's import translates
   `C:\...` paths); files elsewhere are copied to `~/re-env/gui-share`. Ghidra's project is
   `~/re-env/ghidra-live-container`, tool settings stay in the Docker volume
-  `re-env-gui-home`. The host's Ghidra Live must not run at the same time (same port).
+  `re-env-gui-home`. The host's Ghidra Live must not run at the same time (same port); once the image exists, the suite check (`re_start.py`) starts Ghidra Live in the container instead of the desktop launcher.
   Windows-only tools (x64dbg, Procmon in the Windows Sandbox) stay real windows (docking).
   By hand: `python re_gui.py pull|build|start|stop|status|windows|show imhex FILE --select 0 63`.
   **Groß** lays the monitor over the whole app (Esc makes it small again).

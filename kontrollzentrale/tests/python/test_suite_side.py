@@ -128,3 +128,42 @@ class BridgeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GhidraLiveSourceTest(unittest.TestCase):
+    """The suite check starts Ghidra Live in the tool container when it is set up, so the
+    host's Ghidra Live does not take its port."""
+
+    def _ensure(self, gui, up_after_start=True, launcher=False):
+        from unittest import mock
+        opened = []
+        state = {"up": False}
+
+        def start(log):
+            state["up"] = up_after_start
+        if gui is not None:
+            gui.start = start
+        with tempfile.TemporaryDirectory() as d, \
+             mock.patch.object(rs, "DESKTOP", Path(d)), \
+             mock.patch.object(rs, "_gui_container", return_value=gui), \
+             mock.patch.object(rs, "http_up", side_effect=lambda *_a, **_k: state["up"]), \
+             mock.patch.object(rs, "wait", side_effect=lambda check, *_a: check()), \
+             mock.patch.object(rs, "open_file", side_effect=opened.append):
+            if launcher:
+                name = "Ghidra Live (Claude).cmd" if rs.WIN else "Ghidra Live (Claude).command"
+                (Path(d) / name).write_text("")
+            return rs.ensure_ghidra(), opened
+
+    def test_container_when_its_image_exists(self):
+        res, opened = self._ensure(type("G", (), {})(), launcher=True)
+        self.assertEqual(res, "started (tool container)")
+        self.assertEqual(opened, [])
+
+    def test_host_launcher_without_the_container(self):
+        res, opened = self._ensure(None, launcher=True)
+        self.assertEqual(len(opened), 1)
+
+    def test_host_launcher_when_the_container_fails(self):
+        res, opened = self._ensure(type("G", (), {})(), up_after_start=False, launcher=True)
+        self.assertEqual(len(opened), 1)
+        self.assertIn("tool container", res)
