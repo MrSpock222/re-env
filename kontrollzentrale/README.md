@@ -43,7 +43,8 @@ once with right-click, Open (or System Settings, Privacy & Security, "Open Anywa
 `xattr -dr com.apple.quarantine /Applications/Kontrollzentrale.app`.
 
 **macOS, first start:** the tool monitor needs **Screen Recording** (System Settings, Privacy &
-Security). macOS asks the first time; allow it and start the app again. A rebuilt app is a
+Security). macOS asks the first time; allow it and start the app again. Working inside a
+tool from the monitor (docking) also needs **Accessibility**, asked at the first click. A rebuilt app is a
 new app for macOS (ad hoc signature), so after an update that rebuilt it, allow it again.
 
 ## What it does
@@ -70,8 +71,19 @@ new app for macOS (ad hoc signature), so after an update that rebuilt it, allow 
 - **Tool monitor**: live picture of Ghidra Live, ImHex and Detect It Easy (macOS) or Ghidra
   Live and the Windows Sandbox window with DIE, ImHex, x64dbg, Procmon (Windows). "Automatisch"
   follows the tool an agent uses: an amber frame and "LIVE" mark it, with the function,
-  address or selected bytes. A tool can be pinned with its button or thumbnail. **Fenster
-  öffnen** (or double-click the picture) brings the real window to the front to work in it.
+  address or selected bytes. A tool can be pinned with its button, one exact window with its
+  thumbnail (Ghidra: the CodeBrowser is preferred over the project window).
+  **Click into the picture to work in the tool**: the real window is laid exactly over the
+  monitor area and brought to the front (docked, "angedockt"). It moves and resizes with the
+  app and the splitters. Clicking elsewhere in the app puts it behind the app again, the
+  monitor keeps showing it live; another click into the picture brings it back. **Lösen** puts
+  it back where it was; docking another window does the same for the one before.
+  macOS: needs **Accessibility** for the Kontrollzentrale (asked at the first click; System
+  Settings, Privacy & Security, Accessibility) and lets macOS ask once whether the app may
+  control "System Events" (Automation). Windows: no permission needed (the Sandbox window is
+  docked as a whole). Code: `src/dock.js` (macOS: System Events via osascript; Windows: a
+  PowerShell helper with user32 SetWindowPos). **Fenster öffnen** still raises the window
+  where it is.
 - **Terminals**: Agenten (every planner and worker run live: tool calls, results, text;
   click an agent in the sidebar to see only its run), RE-Protokoll, Analysen, Launcher,
   Ghidra (follow log). Filter field, auto-scroll, "Neue Zeilen" when you scrolled up.
