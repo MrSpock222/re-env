@@ -127,8 +127,10 @@ def open_tool(tool: str, file: str, select: list[int] | None, do_raise: bool) ->
             out.append(f"Bytes {select[0]:#x}-{select[1]:#x} markiert")
     elif tool == "die":
         if file:
-            sh("pkill", "-f", "^" + re.escape(die_bin()))   # DiE has no single instance: one window, the newest file
-            time.sleep(0.3)
+            # DiE has no single instance: close its window(s), then open the newest file
+            for w in [x for x in windows() if x["tool"] == "die"]:
+                sh("wmctrl", "-i", "-c", hex(w["wid"]))
+            time.sleep(0.5)
             spawn([die_bin(), file], "die")
             out.append(f"Detect It Easy: {os.path.basename(file)}")
         elif not best("die"):

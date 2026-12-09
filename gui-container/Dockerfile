@@ -10,10 +10,14 @@ ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC
 RUN apt-get update && apt-get install -y --no-install-recommends \
       tigervnc-standalone-server tigervnc-tools openbox novnc python3-websockify \
       xdotool wmctrl x11-utils x11-xserver-utils libgl1-mesa-dri libglx-mesa0 mesa-utils \
-      fonts-dejavu-core fonts-noto-core openjdk-21-jdk python3 python3-venv \
-      ca-certificates curl unzip procps file dbus-x11 \
- && rm -rf /var/lib/apt/lists/* \
- && ln -s "/usr/lib/jvm/java-21-openjdk-$(dpkg --print-architecture)" /opt/jdk
+      fonts-dejavu-core fonts-noto-core fontconfig libfreetype6 libxext6 libxrender1 libxtst6 libxi6 \
+      python3 python3-venv ca-certificates curl unzip procps file dbus-x11 \
+ && rm -rf /var/lib/apt/lists/*
+
+# Ghidra 12 needs JDK 25, like the host installers (Microsoft OpenJDK 25)
+RUN curl -fsSL --retry 3 -o /tmp/jdk.tgz https://aka.ms/download-jdk/microsoft-jdk-25-linux-x64.tar.gz \
+ && mkdir -p /opt/jdk && tar xzf /tmp/jdk.tgz -C /opt/jdk --strip-components=1 && rm -f /tmp/jdk.tgz \
+ && /opt/jdk/bin/java -version
 
 COPY install_pkg.sh /opt/re-gui/
 
@@ -46,7 +50,7 @@ COPY kz.html /usr/share/novnc/kz.html
 # HOME is a volume (re-env-gui-home): Ghidra and ImHex keep their settings; any user id may write
 RUN mkdir -p /home/re && chmod 1777 /home/re && chmod +x /opt/re-gui/entry.sh
 ENV HOME=/home/re GHIDRA_INSTALL_DIR=/opt/ghidra JAVA_HOME=/opt/jdk GHIDRA_LIVE=/home/re/ghidra-live \
-    PATH=/opt/venv/bin:$PATH
+    PATH=/opt/venv/bin:/opt/jdk/bin:$PATH
 
 EXPOSE 6080 8765
 ENTRYPOINT ["/opt/re-gui/entry.sh"]
