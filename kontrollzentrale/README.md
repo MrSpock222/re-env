@@ -44,8 +44,13 @@ once with right-click, Open (or System Settings, Privacy & Security, "Open Anywa
 
 **macOS, first start:** the tool monitor needs **Screen Recording** (System Settings, Privacy &
 Security). macOS asks the first time; allow it and start the app again. Working inside a
-tool from the monitor (docking) also needs **Accessibility**, asked at the first click. A rebuilt app is a
-new app for macOS (ad hoc signature), so after an update that rebuilt it, allow it again.
+tool from the monitor (docking) also needs **Accessibility**, asked at the first click.
+`install-macos.sh` signs the app with a self-signed certificate it creates once in the login
+keychain ("Kontrollzentrale Local Signing", never leaves the Mac; macOS may ask once whether
+codesign may use the key: "Immer erlauben"). With that stable signature both permissions
+survive rebuilds; ad hoc signed builds (the CI's DMG) are a new app for macOS each time. The
+first stable build clears the old permission entries once (`tccutil reset`), so allow both
+once more after it.
 
 ## What it does
 
