@@ -5,7 +5,7 @@
   "description": "re-env Kontrollzentrale: one window for ARTEX, the live logs, the analysis tools and the suite status",
   "main": "src/main.js",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
   "author": "re-env",
   "scripts": {
     "start": "electron .",
