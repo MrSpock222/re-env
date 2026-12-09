@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import re
 import os
 import shutil
 import socket
@@ -115,11 +116,15 @@ class Mcp:
         return "\n".join(c.get("text", "") for c in r.get("content", []))
 
 
-def shot(name: str) -> None:
+def shot(name: str, size: str = "") -> dict:
     js = HERE / "gui-shot.js"
-    r = subprocess.run(["node", str(js), re_gui.URL, str(OUT / f"gui-{name}.png")], cwd=HERE.parent,
-                       capture_output=True, text=True, timeout=120, env={**os.environ, "HOME": REAL_HOME})
-    print(f"screenshot {name}: {(r.stdout or r.stderr).strip()[-300:]}")
+    r = subprocess.run(["node", str(js), re_gui.URL, str(OUT / f"gui-{name}.png"), *([size] if size else [])],
+                       cwd=HERE.parent, capture_output=True, text=True, timeout=120,
+                       env={**os.environ, "HOME": REAL_HOME})
+    out = (r.stdout or r.stderr).strip()
+    print(f"screenshot {name}: {out[-300:]}")
+    m = re.search(r"(\{.*\})\s*$", out)
+    return json.loads(m.group(1)) if m else {}
 
 
 def tool_window(tool: str):
@@ -167,6 +172,14 @@ def main() -> int:
         print("window:", w["name"])
         time.sleep(3)
         shot("die")
+
+        step("small monitor: the screen keeps a minimum size and is scaled down, not cut off")
+        sz = shot("die-small", "560x340")
+        print(sz)
+        assert sz, "no sizes from the page"
+        assert sz["fb"][0] >= 1280 and sz["fb"][1] >= 800, f"remote screen too small: {sz}"
+        assert sz["shown"][0] <= sz["page"][0] + 1 and sz["shown"][1] <= sz["page"][1] + 1, f"picture cut off: {sz}"
+        print(re_gui.show("die"))
 
         step("pin: the person's choice stays in front")
         re_gui.pin("die")

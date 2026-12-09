@@ -24,12 +24,32 @@ const screen = document.getElementById('screen');
 const params = new URLSearchParams(location.search);
 let rfb = null;
 let retry = 0;
+const MIN_W = Number(params.get('minw')) || 1280;
+const MIN_H = Number(params.get('minh')) || 800;
+
+function wanted() {
+  const w = Math.max(1, screen.clientWidth);
+  const h = Math.max(1, screen.clientHeight);
+  const f = Math.max(1, MIN_W / w, MIN_H / h);
+  return { w: Math.floor(w * f), h: Math.floor(h * f) };
+}
 
 function connect() {
   const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/websockify`;
   rfb = new RFB(screen, url, { shared: true });
-  rfb.resizeSession = params.get('resize') !== '0';   // the remote screen follows this page's size
-  rfb.scaleViewport = params.get('scale') === '1';
+  // The remote screen follows this page's size, but never gets smaller than MIN_W x MIN_H:
+  // tool windows (DIE, Ghidra) have a minimum size and would be cut off in a small monitor.
+  // Below that the screen keeps the page's aspect ratio and is scaled down to fit.
+  rfb.resizeSession = params.get('resize') !== '0';
+  rfb.scaleViewport = params.get('scale') !== '0';
+  rfb._requestRemoteResize = function () {
+    clearTimeout(this._resizeTimeout);
+    this._resizeTimeout = null;
+    if (!this._resizeSession || this._viewOnly || !this._supportsSetDesktopSize) return;
+    const s = wanted();
+    RFB.messages.setDesktopSize(this._sock, s.w, s.h, this._screenID, this._screenFlags);
+  };
+  window.kzRfb = rfb;   // CI checks the sizes
   rfb.focusOnClick = true;
   rfb.background = '#1b1f24';
   rfb.addEventListener('connect', () => {
