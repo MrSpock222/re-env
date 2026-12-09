@@ -488,6 +488,33 @@ end tell''')
         return json.dumps({"platform": "macOS", "focus_off": (ROOT / "focus-off").exists()})
 
 
+# --------------------------------------------------------------------------- tool container
+# While the re-env tool container runs (re_gui.py), Ghidra Live, ImHex and Detect It Easy live
+# there and the Kontrollzentrale shows its screen: the hooks open files and switch tools in
+# the container instead of on the desktop. Windows-only tools (x64dbg, Procmon, the sandbox)
+# stay where they are.
+GUI_TOOLS = {"ghidra", "imhex", "die"}
+_platform_show = show
+
+
+def _gui_running() -> bool:
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import re_gui
+        return re_gui.running()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def show(tool: str, file: str = "", auto: bool = False, network: bool = False,  # noqa: F811
+         select: list[int] | None = None) -> str:
+    if tool.lower() in GUI_TOOLS and _gui_running():
+        import re_gui
+        focus_event(tool.lower(), file, **({"select": select} if select else {}))
+        return re_gui.show(tool.lower(), file, select=select, auto=auto)
+    return _platform_show(tool, file, auto=auto, network=network, select=select)
+
+
 # --------------------------------------------------------------------------- hook
 def select_for_call(name: str, inp: dict) -> list[int] | None:
     """[first, last] byte a re-tools hexdump call reads, for ImHex to select, or None."""

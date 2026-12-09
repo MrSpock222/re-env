@@ -136,7 +136,10 @@ function Install-Portable([string]$Name, [string]$Check, [string]$Repo, [string]
 
 New-Item -ItemType Directory -Force -Path $Root | Out-Null
 Read-Versions
-Copy-Item (Join-Path $Here 're_mcp.py'), (Join-Path $Here 'mcp_check.py'), (Join-Path $Here 'requirements.txt'), (Join-Path $Here 'skill-manifest.txt'), (Join-Path $Here 'workspace.py'), (Join-Path $Here 'workspace-agent.ps1'), (Join-Path $Here 'patch_pyghidra_gui.py'), (Join-Path $Here 're_start.py'), (Join-Path $Here 'ghidra_follow.py'), (Join-Path $Here 'control_bridge.py') $Root -Force
+Copy-Item (Join-Path $Here 're_mcp.py'), (Join-Path $Here 'mcp_check.py'), (Join-Path $Here 'requirements.txt'), (Join-Path $Here 'skill-manifest.txt'), (Join-Path $Here 'workspace.py'), (Join-Path $Here 'workspace-agent.ps1'), (Join-Path $Here 'patch_pyghidra_gui.py'), (Join-Path $Here 're_start.py'), (Join-Path $Here 'ghidra_follow.py'), (Join-Path $Here 'control_bridge.py'), (Join-Path $Here 're_gui.py') $Root -Force
+# tool container (re_gui.py): built from this folder
+Remove-Item (Join-Path $Root 'gui-container') -Recurse -Force -ErrorAction SilentlyContinue
+Copy-Item (Join-Path $Here 'gui-container') (Join-Path $Root 'gui-container') -Recurse -Force
 
 # --- uv (Python manager) ------------------------------------------------------
 # winget does not always put uv on the PATH of other processes (a scheduled task found none),

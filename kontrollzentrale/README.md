@@ -89,6 +89,25 @@ once more after it.
   docked as a whole). Code: `src/dock.js` (macOS: System Events via osascript; Windows: a
   PowerShell helper with user32 SetWindowPos). **Fenster öffnen** still raises the window
   where it is.
+- **Tools in the app (tool container)**: with Docker running, Ghidra Live, ImHex and Detect
+  It Easy run in a Linux container (`re_gui.py`, `gui-container/`) and the monitor *is* their
+  screen: click, type and scroll in them right there, no external window, no Screen
+  Recording or Accessibility needed. Every tool window fills the screen, the screen takes
+  the size of the monitor, the channel buttons switch tools (a tool that is not open yet
+  opens), the list under the picture picks one of several Ghidra windows. The agents work in
+  the same tools: Ghidra Live in the container is the MCP server `ghidra-live`
+  (127.0.0.1:8765, as before), ghidra_follow.py moves it to what they read, a hexdump selects
+  the bytes in ImHex, re-tools calls open the file in DIE. A tool you pinned stays in front
+  (the hooks open files but do not switch, `~/re-env/gui-pin`). The first time, "Tools in die
+  App holen" builds the image (5 to 15 minutes, output in the terminal Analysen); after that
+  the container starts with the app. Files: your home folder is mounted read-only at the same
+  path (Windows: every drive read-only at `/host/<letter>`, Ghidra's import translates
+  `C:\...` paths); files elsewhere are copied to `~/re-env/gui-share`. Ghidra's project is
+  `~/re-env/ghidra-live-container`, tool settings stay in the Docker volume
+  `re-env-gui-home`. The host's Ghidra Live must not run at the same time (same port).
+  Windows-only tools (x64dbg, Procmon in the Windows Sandbox) stay real windows (docking).
+  By hand: `python re_gui.py start|stop|status|windows|show imhex FILE --select 0 63`.
+  **Groß** lays the monitor over the whole app (Esc makes it small again).
 - **Terminals**: Agenten (every planner and worker run live: tool calls, results, text;
   click an agent in the sidebar to see only its run), RE-Protokoll, Analysen, Launcher,
   Ghidra (follow log). Filter field, auto-scroll, "Neue Zeilen" when you scrolled up.

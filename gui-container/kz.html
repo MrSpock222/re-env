@@ -1,0 +1,50 @@
+<!doctype html>
+<!-- re-env tool container: the screen of the container for the Kontrollzentrale's tool
+     monitor. noVNC without its toolbar; the remote screen takes this page's size. -->
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>re-env Tools</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1b1f24; overflow: hidden; }
+  #screen { position: absolute; inset: 0; }
+  #msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+         color: #9aa4af; font: 14px -apple-system, "Segoe UI", sans-serif; pointer-events: none; }
+  #msg[hidden] { display: none; }
+</style>
+</head>
+<body>
+<div id="screen"></div>
+<div id="msg">Verbinde mit dem Tool-Container …</div>
+<script type="module">
+import RFB from './core/rfb.js';
+
+const msg = document.getElementById('msg');
+const screen = document.getElementById('screen');
+const params = new URLSearchParams(location.search);
+let rfb = null;
+let retry = 0;
+
+function connect() {
+  const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/websockify`;
+  rfb = new RFB(screen, url, { shared: true });
+  rfb.resizeSession = params.get('resize') !== '0';   // the remote screen follows this page's size
+  rfb.scaleViewport = params.get('scale') === '1';
+  rfb.focusOnClick = true;
+  rfb.background = '#1b1f24';
+  rfb.addEventListener('connect', () => {
+    retry = 0;
+    msg.hidden = true;
+    document.title = 're-env Tools: verbunden';
+  });
+  rfb.addEventListener('disconnect', () => {
+    msg.hidden = false;
+    msg.textContent = 'Verbindung zum Tool-Container getrennt, verbinde neu …';
+    document.title = 're-env Tools: getrennt';
+    setTimeout(connect, Math.min(5000, 500 + 500 * retry++));
+  });
+}
+connect();
+</script>
+</body>
+</html>

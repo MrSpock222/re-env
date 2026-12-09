@@ -30,6 +30,8 @@ async function open(query = 'scene=busy', size = { width: 1600, height: 960 }) {
 
 test('busy run: status, task, agents, monitor and terminals', async () => {
   const { page, errors } = await open('scene=busy&platform=macos');
+  // the task list is polled a moment after the start
+  await page.waitForFunction(() => /#6/.test(document.querySelector('#taskLabel').textContent), null, { timeout: 5000 }).catch(() => {});
   assert.match(await page.textContent('#taskLabel'), /#6\s+spool/);
   assert.equal(await page.locator('#suiteList li').count(), 5);
   assert.equal(await page.locator('#agentList .agent .state-dot.running').count(), 3);
@@ -99,6 +101,65 @@ test('a click into the monitor docks the real window, it follows the layout, Lö
   await page.click('#btnUndock');
   assert.equal(await page.evaluate(() => window.__dock), null);
   assert.match(await page.textContent('#caption'), /Klicken zum Bedienen/);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('tool container: the tools run inside the monitor, channels switch and pin them', async () => {
+  const { page, errors } = await open('scene=busy&platform=macos&gui=on');
+  await page.waitForSelector('#stage.show-gui .gui-stand-in');
+  assert.match(await page.textContent('#caption'), /CodeBrowser.*in der App/);
+  assert.ok(await page.locator('#btnRaise[hidden]').count(), 'no external window to open');
+  assert.ok(await page.locator('#btnGui[hidden]').count(), 'already running');
+  for (const t of ['Ghidra', 'ImHex', 'Detect It Easy']) assert.ok(await page.locator(`#channels button:has-text("${t}")`).count(), t);
+  // a click into the picture belongs to the tool, it does not dock anything
+  await page.click('#stage');
+  assert.equal(await page.evaluate(() => window.__dock || null), null);
+  await page.click('#channels button:has-text("ImHex")');
+  await page.waitForFunction(() => window.__gui.raised.includes('gui:3'));
+  assert.deepEqual(await page.evaluate(() => window.__gui.pins), ['imhex']);
+  await page.waitForTimeout(3500);   // a window poll later the choice still holds
+  assert.match(await page.textContent('#caption'), /ImHex/);
+  // a tool that is not open yet is opened in the container
+  await page.click('#channels button:has-text("Detect It Easy")');
+  await page.waitForFunction(() => window.__gui.shown.includes('die'));
+  await page.click('#channels button:has-text("Automatisch")');
+  await page.waitForFunction(() => window.__gui.pins.at(-1) === '');
+  await page.screenshot({ path: path.join(OUT, 'gui-container.png') });
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('tool container: offered when not set up, starts with one click, output in the terminal', async () => {
+  const { page, errors } = await open('scene=busy&platform=macos');
+  await page.waitForSelector('#btnGui:not([hidden])');
+  assert.match(await page.textContent('#btnGui'), /Tools in die App holen/);
+  await page.click('#btnGui');
+  await page.waitForSelector('#stage.show-gui', { timeout: 8000 });
+  await page.click('#termTabs button:has-text("Analysen")');
+  assert.match(await page.textContent('#term'), /load build definition/);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('tool container: a built image starts by itself', async () => {
+  const { page, errors } = await open('scene=empty&platform=macos&gui=image');
+  await page.waitForSelector('#stage.show-gui', { timeout: 8000 });
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('Groß lays the monitor over the app, Esc makes it small again', async () => {
+  const { page, errors } = await open('scene=busy&platform=macos&gui=on');
+  const before = await page.locator('#monitor').boundingBox();
+  await page.click('#btnBig');
+  const big = await page.locator('#monitor').boundingBox();
+  assert.ok(big.width > before.width * 1.8 && big.height > before.height, 'covers the app');
+  assert.match(await page.textContent('#btnBig'), /Verkleinern/);
+  await page.screenshot({ path: path.join(OUT, 'gui-big.png') });
+  await page.keyboard.press('Escape');
+  const after = await page.locator('#monitor').boundingBox();
+  assert.ok(Math.abs(after.width - before.width) < 2, 'back to its place');
   assert.deepEqual(errors, []);
   await page.close();
 });

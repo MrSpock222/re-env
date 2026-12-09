@@ -10,6 +10,14 @@
   const emit = (ch, p) => (listeners[ch] || []).forEach((f) => f(p));
   const now = Date.now();
   const busy = scene === 'busy';
+  // tool container: gui=on (running), gui=image (built, not running), default: not set up
+  const guiMode = params.get('gui') || 'off';
+  const gui = window.__gui = { running: guiMode === 'on', image: guiMode !== 'off', raised: [], pins: [], shown: [], active: 'gui:2' };
+  const guiWindows = () => [
+    { id: 'gui:1', name: 'Ghidra: Live', tool: 'ghidra' },
+    { id: 'gui:2', name: 'CodeBrowser: Live:/spool.exe', tool: 'ghidra' },
+    { id: 'gui:3', name: 'ImHex - spool.exe', tool: 'imhex' },
+  ].map((w) => ({ ...w, active: w.id === gui.active }));
 
   const models = [{ key: 'opus', label: 'Opus 5.5' }, { key: 'sonnet', label: 'Sonnet 5.5' }, { key: 'mythos', label: 'Mythos 5.2' }, { key: 'haiku', label: 'Haiku 5.5' }];
   const tasks = busy ? [
@@ -166,7 +174,19 @@
         return { kind: 'file', path: p, name: p.split(/[\\/]/).pop(), size: 14893312, sha256: '3f9a0c1b7d2e4f60a1b2c3d4e5f60718', program: 'spool' };
       }
       if (cmd === 'preflight') return { ok: true };
-      if (cmd === 'show') return 'in front';
+      if (cmd === 'show') { gui.shown.push(args.tool); return 'in front'; }
+      if (cmd === 'gui_status') return { state: gui.running ? 'running' : gui.image ? 'exited' : 'missing', running: gui.running, image: gui.image, outdated: false, url: 'about:blank', mcp: gui.running };
+      if (cmd === 'gui_windows') return gui.running ? guiWindows() : [];
+      if (cmd === 'gui_raise') { gui.raised.push(args.id); gui.active = args.id; return 'vorn'; }
+      if (cmd === 'gui_pin') { gui.pins.push(args.tool); return args.tool || 'automatisch'; }
+      if (cmd === 'gui_start') {
+        for (const line of ['#1 [internal] load build definition from Dockerfile', '#9 [6/9] RUN fetch_release.py WerWolv/ImHex', 'gestartet: http://127.0.0.1:6080/kz.html']) {
+          emit('event', { event: 'gui', line });
+          await new Promise((r) => setTimeout(r, 150));
+        }
+        gui.running = true; gui.image = true;
+        return 'gestartet';
+      }
       return null;
     },
     start: async (spec) => (spec.targets || []).map((t, i) => ({ id: String(i + 1), label: t.name, state: 'running' })),
