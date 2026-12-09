@@ -1,5 +1,28 @@
 # re-env: reverse-engineering toolbox for Claude
 
+**re-env gives an LLM agent (Claude Code) reliable, reproducible access to standard binary
+and malware analysis tools over MCP**: Ghidra, capa, FLOSS, YARA, LIEF, radare2 and Detect It
+Easy. The same environment installs and updates itself on Linux (cloud), Windows and macOS.
+It is meant for analysing files you are allowed to examine: your own builds, malware samples
+and CTF challenges.
+
+### Engineering highlights
+
+- **Tool access for agents:** Python MCP servers (`re_mcp.py`, `ghidra_mcp.py`,
+  `artex_mcp.py`) expose the analysis tools to Claude, with a live log of every tool call.
+- **Self-checking updates:** a nightly job takes newer package versions only within pinned
+  major versions. `mcp_check.py` then starts each MCP server and waits for an `initialize`
+  answer, and the last working set is restored if the check fails.
+- **Supply-chain checks:** Ghidra is installed only with its published SHA-256. Third-party
+  skill files must match a reviewed hash manifest, and Docker base images are pinned by
+  digest.
+- **One setup, three platforms:** a cloud setup script that never blocks the session, plus
+  installers for Windows (PowerShell, no admin rights) and macOS that can be run again
+  safely and repair older installs.
+- **Desktop control app and CI:** an Electron app (*Kontrollzentrale*) with unit, Python and
+  Playwright UI tests. GitHub Actions runs them on a self-hosted Linux runner, starts the real
+  app under Xvfb and builds the Windows version in Docker.
+
 The same set of analysis tools, reachable by Claude over MCP, in three places:
 
 | | Cloud (Claude Code on the web) | Windows | macOS |
