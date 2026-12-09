@@ -389,5 +389,11 @@ else
   warn "focus hooks skipped: $SETTINGS is not valid JSON"
 fi
 
+# --- Global Claude Code instructions: every project knows this environment ----------------
+# claude_md.py writes claude-global.md into ~/.claude/CLAUDE.md between re-env markers (the
+# rest of the file stays; backup CLAUDE.md.re-env.bak). Off: touch $ROOT/claude-md-off.
+cp "$HERE/claude_md.py" "$HERE/claude-global.md" "$ROOT/"
+RE_ENV_HOME="$ROOT" "$VENV/bin/python" -I "$ROOT/claude_md.py" "$ROOT/claude-global.md" || warn "global CLAUDE.md not updated"
+
 say "done. Root: $ROOT"
 say "Restart Claude Code so it loads the MCP servers (check with: claude mcp list)."

@@ -70,6 +70,7 @@ What the update does:
 | GUI tools | Windows: DIE, x64dbg, radare2, ImHex, Process Monitor/Explorer; macOS: Homebrew packages, DIE, ImHex, r2mcp. Replaced when the latest release differs from `versions.txt`. On Windows a tool that is open stays at its version until the next run. |
 | Skill | stays pinned to the reviewed commit; a manifest change merged here is installed by the next run |
 | ARTEX | artex-claude: newest upstream release merged by `claude/update.py`, last working build kept on a conflict; upstream engine: latest release. See below |
+| Claude Code instructions | `claude_md.py` writes `claude-global.md` into `~/.claude/CLAUDE.md` between `<!-- re-env:begin -->` / `<!-- re-env:end -->` markers, so every project on the machine knows the environment (RE Start, modes, profiles, server approval, trusted list, workspace and Ghidra live view, reuse of earlier runs, Mark done, merge rules). The rest of the file stays; backup `CLAUDE.md.re-env.bak`. Change the text in `claude-global.md`, not in CLAUDE.md. Off: create `~/re-env/claude-md-off`. |
 
 ## ARTEX
 
