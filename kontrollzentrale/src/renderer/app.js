@@ -550,8 +550,10 @@
       const was = S.gui.running;
       Object.assign(S.gui, st || {}, { err: S.gui.starting ? S.gui.err : '' });
       if (S.gui.running !== was) { S.mon.current = null; S.mon.sig = ''; mountGui(); pollSources(); }
-      // an image that is already built starts by itself; the first build waits for a click
-      if (!S.gui.running && S.gui.image && !S.gui.outdated && S.gui.state !== 'no-docker' && !S.gui.autoTried && !S.gui.starting) {
+      // an image that is already built starts by itself; the first build waits for a click.
+      // A container that still runs an older image (after an update) is restarted once.
+      const stale = S.gui.running && S.gui.outdated;
+      if (((!S.gui.running && S.gui.image && !S.gui.outdated) || stale) && S.gui.state !== 'no-docker' && !S.gui.autoTried && !S.gui.starting) {
         S.gui.autoTried = true;
         startGui();
       }
