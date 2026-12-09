@@ -368,7 +368,6 @@ function createWindow() {
   };
   win.on('resize', debounce(remember, 600));
   win.on('move', debounce(remember, 600));
-  win.webContents.on('did-start-loading', () => { rendererReady = false; });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 }
 
