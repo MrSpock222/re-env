@@ -1193,6 +1193,7 @@
     mountConsole();
     renderStatusbar();
     refreshForm();
+    if (kz.ready) kz.ready(); // now the main process passes on what came in before we listened
     pollStatus();
     setInterval(pollStatus, 5000);
     setInterval(pollTasks, 8000);

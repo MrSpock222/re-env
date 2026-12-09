@@ -10,6 +10,7 @@ const on = (channel) => (fn) => {
 contextBridge.exposeInMainWorld('kz', {
   isElectron: true,
   hello: () => ipcRenderer.invoke('kz:hello'),
+  ready: () => ipcRenderer.invoke('kz:ready'),
   bridge: (cmd, args, timeout) => ipcRenderer.invoke('kz:bridge', cmd, args, timeout),
   start: (spec) => ipcRenderer.invoke('kz:start', spec),
   stopJob: (id) => ipcRenderer.invoke('kz:job-stop', id),

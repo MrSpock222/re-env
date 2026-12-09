@@ -68,8 +68,24 @@ function publicSettings() {
 }
 
 // ---------------------------------------------------------------- helpers
+// Until the page has subscribed (kz:ready), messages wait here: the first log backlog and
+// the first bridge state come in before the renderer listens and would otherwise be lost.
+let rendererReady = false;
+let queued = [];
 function send(channel, payload) {
-  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+  if (!win || win.isDestroyed()) return;
+  if (!rendererReady) {
+    queued.push([channel, payload]);
+    if (queued.length > 4000) queued.splice(0, queued.length - 4000);
+    return;
+  }
+  win.webContents.send(channel, payload);
+}
+function flushQueued() {
+  rendererReady = true;
+  const q = queued;
+  queued = [];
+  for (const [c, p] of q) send(c, p);
 }
 
 function startBridge() {
@@ -240,6 +256,7 @@ function screenAccess() {
 
 // ---------------------------------------------------------------- IPC
 function ipc() {
+  ipcMain.handle('kz:ready', () => { setImmediate(flushQueued); return true; });
   ipcMain.handle('kz:hello', async () => ({
     platform: PLATFORM, host: os.hostname(), version: app.getVersion(), root: P.root(), demo: DEMO,
     settings: publicSettings(), screen: screenAccess(), autoCheck: process.env.KZ_NO_AUTOCHECK !== '1',
@@ -351,6 +368,7 @@ function createWindow() {
   };
   win.on('resize', debounce(remember, 600));
   win.on('move', debounce(remember, 600));
+  win.webContents.on('did-start-loading', () => { rendererReady = false; });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 }
 
