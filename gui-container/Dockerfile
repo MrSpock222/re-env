@@ -1,16 +1,9 @@
-# syntax=docker/dockerfile:1
 # re-env tool container: Ghidra Live, ImHex and Detect It Easy on a virtual screen that the
 # Kontrollzentrale shows in its tool monitor (noVNC). Built by `python re_gui.py build`
 # from a small context (re_gui.py copies these files plus patch_pyghidra_gui.py and the
 # pyghidra-mcp / mcp pins from requirements.txt). linux/amd64: on Apple Silicon Docker
 # Desktop runs it with Rosetta.
 FROM ubuntu:24.04
-
-# same Ghidra as the host installers (install-*.sh/.ps1), checked against the published SHA-256
-ARG GHIDRA_TAG=Ghidra_12.2_build
-ARG GHIDRA_SHA=2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67
-ARG IMHEX_TAG=latest
-ARG DIE_TAG=latest
 
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC
 
@@ -22,22 +15,24 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  && rm -rf /var/lib/apt/lists/* \
  && ln -s "/usr/lib/jvm/java-21-openjdk-$(dpkg --print-architecture)" /opt/jdk
 
-COPY fetch_release.py install_pkg.sh /opt/re-gui/
+COPY install_pkg.sh /opt/re-gui/
 
-RUN --mount=type=secret,id=gh \
-    python3 /opt/re-gui/fetch_release.py NationalSecurityAgency/ghidra "$GHIDRA_TAG" '_PUBLIC_.*\.zip$' /tmp/ghidra.zip --sha256 "$GHIDRA_SHA" \
- && unzip -q /tmp/ghidra.zip -d /opt && rm -f /tmp/ghidra.zip /tmp/ghidra.zip.name \
+# same Ghidra as the host installers (install-*.sh/.ps1), checked against the published SHA-256.
+# re_gui.py looks up the download URLs of the releases and passes them in (works with the
+# classic builder too). Each ARG right before its step: a new version rebuilds only that.
+ARG GHIDRA_TAG=Ghidra_12.2_build
+ARG GHIDRA_SHA=2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67
+ARG GHIDRA_URL
+RUN test -n "$GHIDRA_URL" \
+ && curl -fsSL --retry 3 -o /tmp/ghidra.zip "$GHIDRA_URL" \
+ && echo "$GHIDRA_SHA  /tmp/ghidra.zip" | sha256sum -c - \
+ && unzip -q /tmp/ghidra.zip -d /opt && rm -f /tmp/ghidra.zip \
  && mv /opt/ghidra_*_PUBLIC /opt/ghidra
 
-RUN --mount=type=secret,id=gh \
-    python3 /opt/re-gui/fetch_release.py WerWolv/ImHex "$IMHEX_TAG" \
-      'Ubuntu-24\.04-x86_64\.deb$ || x86_64\.AppImage$' /tmp/imhex.pkg \
- && bash /opt/re-gui/install_pkg.sh /tmp/imhex.pkg imhex
-
-RUN --mount=type=secret,id=gh \
-    python3 /opt/re-gui/fetch_release.py horsicq/DIE-engine "$DIE_TAG" \
-      '[Uu]buntu[_-]24\.04.*amd64\.deb$ || [Dd]ebian[_-]12.*amd64\.deb$ || x86_64\.AppImage$' /tmp/die.pkg \
- && bash /opt/re-gui/install_pkg.sh /tmp/die.pkg die
+ARG IMHEX_URL
+RUN bash /opt/re-gui/install_pkg.sh "$IMHEX_URL" imhex
+ARG DIE_URL
+RUN bash /opt/re-gui/install_pkg.sh "$DIE_URL" die
 
 COPY requirements-gui.txt patch_pyghidra_gui.py patch_pyghidra_paths.py /opt/re-gui/
 RUN python3 -m venv /opt/venv \

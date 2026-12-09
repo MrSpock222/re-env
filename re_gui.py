@@ -55,8 +55,14 @@ PIN = ROOT / "gui-pin"
 MARK = ROOT / "gui-container.json"       # written on start, removed on stop: cheap "is it on"
 SHARE = ROOT / "gui-share"               # copies of files from outside the mounted folders
 TOOLS = ("ghidra", "imhex", "die")
-CONTEXT_FILES = ["Dockerfile", "fetch_release.py", "install_pkg.sh", "entry.sh", "ctl.py", "openbox-rc.xml",
+CONTEXT_FILES = ["Dockerfile", "install_pkg.sh", "entry.sh", "ctl.py", "openbox-rc.xml",
                  "kz.html", "patch_pyghidra_paths.py"]
+# release assets, alternatives in order (see gui-container/fetch_release.py)
+ASSETS = {
+    "IMHEX_URL": ("WerWolv/ImHex", "latest", r"Ubuntu-24\.04-x86_64\.deb$ || x86_64\.AppImage$"),
+    "DIE_URL": ("horsicq/DIE-engine", "latest",
+                r"[Uu]buntu[_-]24\.04.*amd64\.deb$ || [Dd]ebian[_-]12.*amd64\.deb$ || x86_64\.AppImage$"),
+}
 
 
 def _say(msg: str) -> None:
@@ -112,9 +118,28 @@ def image_hash() -> str:
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
+def _dockerfile_arg(name: str) -> str:
+    m = re.search(rf"^ARG {name}=(\S+)", (_source_dir() / "Dockerfile").read_text(encoding="utf-8"), re.M)
+    return m.group(1) if m else ""
+
+
+def build_args(log=print) -> dict:
+    """Download URLs of Ghidra (the installers' version), ImHex and DIE (newest release)."""
+    sys.path.insert(0, str(_source_dir()))
+    import fetch_release as fr
+    out = {}
+    _tag, name, out["GHIDRA_URL"] = fr.find_asset("NationalSecurityAgency/ghidra", _dockerfile_arg("GHIDRA_TAG"), r"_PUBLIC_.*\.zip$")
+    log(f"Ghidra: {name}")
+    for key, (repo, tag, rx) in ASSETS.items():
+        tag, name, out[key] = fr.find_asset(repo, tag, rx)
+        log(f"{repo.split('/')[1]} {tag}: {name}")
+    return out
+
+
 def build(pull: bool = False, log=print) -> str:
     """docker build in a small temporary context (only the files the image needs)."""
     want = context_hash()
+    urls = build_args(log)
     with tempfile.TemporaryDirectory(prefix="re-gui-") as tmp:
         t = Path(tmp)
         src = _source_dir()
@@ -123,12 +148,12 @@ def build(pull: bool = False, log=print) -> str:
         shutil.copy2(_patch_gui(), t / "patch_pyghidra_gui.py")
         (t / "requirements-gui.txt").write_text(_requirements(), encoding="utf-8")
         args = ["docker", "build", "--platform", "linux/amd64", "-t", IMAGE, "--label", f"re-env.hash={want}"]
+        for k, v in urls.items():
+            args += ["--build-arg", f"{k}={v}"]
         if pull:
             args.append("--pull")
-        if os.environ.get("GITHUB_TOKEN"):   # CI: GitHub API without the anonymous rate limit
-            args += ["--secret", "id=gh,env=GITHUB_TOKEN"]
         args.append(str(t))
-        log("$ " + " ".join(args[:-1]) + " <context>")
+        log("$ docker build -t " + IMAGE + " (Ghidra, ImHex, DIE)")
         p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                              encoding="utf-8", errors="replace",
                              **({"creationflags": subprocess.CREATE_NO_WINDOW} if WIN else {}))
