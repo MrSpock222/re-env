@@ -122,7 +122,9 @@ def shot(name: str) -> None:
 
 
 def tool_window(tool: str):
-    return next((w for w in re_gui.windows() if w["tool"] == tool), None)
+    ws = re_gui.windows()
+    print("  windows:", [(w["tool"], w["name"]) for w in ws], flush=True)
+    return next((w for w in ws if w["tool"] == tool), None)
 
 
 def main() -> int:

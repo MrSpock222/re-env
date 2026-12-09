@@ -49,7 +49,8 @@ COPY kz.html /usr/share/novnc/kz.html
 
 # HOME is a volume (re-env-gui-home): Ghidra and ImHex keep their settings; any user id may write
 RUN mkdir -p /home/re && chmod 1777 /home/re && chmod +x /opt/re-gui/entry.sh
-ENV HOME=/home/re GHIDRA_INSTALL_DIR=/opt/ghidra JAVA_HOME=/opt/jdk GHIDRA_LIVE=/home/re/ghidra-live \
+# DISPLAY also for `docker exec` (ctl.py: window list, raise, open)
+ENV DISPLAY=:1 HOME=/home/re GHIDRA_INSTALL_DIR=/opt/ghidra JAVA_HOME=/opt/jdk GHIDRA_LIVE=/home/re/ghidra-live \
     PATH=/opt/venv/bin:/opt/jdk/bin:$PATH
 
 EXPOSE 6080 8765

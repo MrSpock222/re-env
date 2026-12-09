@@ -16,6 +16,8 @@ import subprocess
 import sys
 import time
 
+os.environ.setdefault("DISPLAY", ":1")   # docker exec does not see entry.sh's environment
+
 TOOLS = [
     ("ghidra", re.compile(r"CodeBrowser|^Ghidra\b|Ghidra:", re.I), re.compile(r"ghidra", re.I)),
     ("imhex", re.compile(r"ImHex", re.I), re.compile(r"imhex", re.I)),
@@ -70,7 +72,10 @@ def active_window() -> int:
 
 
 def windows() -> list[dict]:
-    return parse_wmctrl(sh("wmctrl", "-lx").stdout, active_window())
+    r = sh("wmctrl", "-lx")
+    if r.returncode != 0:
+        raise RuntimeError(f"wmctrl: {(r.stderr or r.stdout).strip()} (DISPLAY={os.environ.get('DISPLAY')})")
+    return parse_wmctrl(r.stdout, active_window())
 
 
 def best(tool: str) -> dict | None:
