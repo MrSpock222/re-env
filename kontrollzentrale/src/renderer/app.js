@@ -656,7 +656,7 @@
     const f = cur && S.focus && S.focus.window === cur.tool ? S.focus : null;
     const pin = S.mon.pin;
     const sig = JSON.stringify([src.map((s) => [s.id, s.name, s.tool, s.thumb ? s.thumb.length : 0]), S.mon.current, lw,
-      pin, S.screen, S.platform, S.mon.err, S.mon.capErr, f && [f.tool, f.target, f.select, f.file]]);
+      pin, S.screen, S.platform, S.mon.err, S.mon.capErr, S.mon.docked, S.mon.dockErr, f && [f.tool, f.target, f.select, f.file]]);
     if (sig === S.mon.sig) return;
     S.mon.sig = sig;
     // channel buttons
@@ -687,6 +687,12 @@
           : 'Ghidra Live, ImHex und Detect It Easy erscheinen hier, sobald ein Agent sie benutzt.' }),
         ...(S.platform === 'windows' ? [h('button', { class: 'btn small', onclick: () => raise('sandbox') }, 'Sandbox öffnen')] : []));
       empty.hidden = false;
+    } else if (S.mon.dockErr === 'access') {
+      empty.append(h('p', { class: 'big', text: 'Zum Bedienen braucht die Kontrollzentrale die Freigabe Bedienungshilfen' }),
+        h('p', { text: 'Systemeinstellungen > Datenschutz & Sicherheit > Bedienungshilfen: Kontrollzentrale einschalten. Danach wieder ins Bild klicken.' }),
+        h('button', { class: 'btn small', onclick: () => kz.openAccessSettings() }, 'Bedienungshilfen öffnen'),
+        h('button', { class: 'btn small', onclick: () => { S.mon.dockErr = ''; S.mon.sig = ''; renderMonitor(); } }, 'Zurück zum Bild'));
+      empty.hidden = false;
     } else if (S.mon.capErr) {
       empty.append(h('p', { class: 'big', text: 'Dieses Fenster lässt sich gerade nicht zeigen' }),
         h('p', { class: 'hint warn-text', text: S.mon.capErr }));
@@ -701,6 +707,11 @@
     if (cur) {
       if (lw === cur.tool) cap.append(h('span', { class: 'onair', text: 'LIVE' }));
       cap.append(h('span', { class: 'src', text: cur.name }));
+      if (kz.dock) {
+        cap.append(S.mon.docked === cur.id
+          ? h('span', { class: 'dock on', text: 'angedockt', title: 'Das echte Fenster liegt über diesem Bereich. Ein Klick hier holt es wieder nach vorn.' })
+          : h('span', { class: 'dock', text: 'Klicken zum Bedienen' }));
+      }
       if (f) {
         const bits = [];
         if (f.tool && f.tool !== cur.tool) bits.push(f.tool);
@@ -712,6 +723,7 @@
       cap.hidden = false;
     } else cap.hidden = true;
     $('#btnRaise').disabled = !cur;
+    $('#btnUndock').hidden = !S.mon.docked;
     // thumbnail strip: one per window, so two Ghidra windows can both be picked
     const strip = $('#strip');
     strip.textContent = '';
@@ -722,7 +734,53 @@
     strip.hidden = src.length < 2;
   }
 
+  // ---- docking: a click into the picture lays the real window over it (main: dock.js)
+  function stageRect() {
+    const r = $('#stage').getBoundingClientRect();
+    return { x: r.left, y: r.top, width: r.width, height: r.height };
+  }
+  async function dockCurrent() {
+    const cur = S.mon.sources.find((x) => x.id === S.mon.current);
+    if (!cur || !kz.dock) return;
+    const res = await kz.dock(cur.id, stageRect()).catch((e) => ({ ok: false, error: String(e.message || e) }));
+    if (res.ok) {
+      S.mon.docked = cur.id;
+      S.mon.dockErr = '';
+      S.mon.dockAt = JSON.stringify(stageRect());
+    } else if (res.error === 'access') {
+      S.mon.dockErr = 'access';
+    } else if (res.error === 'automation') {
+      toast('macOS hat die Steuerung von „System Events“ abgelehnt: Systemeinstellungen > Datenschutz & Sicherheit > Automation > Kontrollzentrale.', 'err');
+    } else {
+      toast(`Andocken: ${res.error}`, 'err');
+    }
+    S.mon.sig = '';
+    renderMonitor();
+  }
+  async function undock() {
+    S.mon.docked = null;
+    S.mon.sig = '';
+    renderMonitor();
+    if (kz.dockRelease) await kz.dockRelease().catch(() => {});
+  }
+  // the monitor moves with splitters and window size: the docked window follows
+  function followDock() {
+    if (!S.mon.docked || !kz.dockFollow) return;
+    const now = JSON.stringify(stageRect());
+    if (now === S.mon.dockAt) return;
+    S.mon.dockAt = now;
+    kz.dockFollow(JSON.parse(now));
+  }
+
   function wireMonitor() {
+    $('#stage').addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || e.target.closest('button, a')) return;
+      if (!S.mon.sources.some((x) => x.id === S.mon.current)) return;
+      e.preventDefault();
+      dockCurrent();
+    });
+    $('#btnUndock').addEventListener('click', undock);
+    setInterval(followDock, 400);
     // pointerdown: a redraw between press and release cannot eat the choice
     $('#channels').addEventListener('pointerdown', (e) => {
       const b = e.target.closest('button');

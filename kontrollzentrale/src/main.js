@@ -2,7 +2,7 @@
 // Main process: window, ARTEX console (webview), the Python bridge to the suite, the log
 // tails, the analyses it starts through re_start.py, and window capture of the tools.
 const { app, BrowserWindow, ipcMain, desktopCapturer, shell, dialog, systemPreferences, net,
-  safeStorage, Menu } = require('electron');
+  safeStorage, Menu, screen } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -14,6 +14,7 @@ const { Bridge } = require('./bridge');
 const { FileTail, RunsWatcher, focusEvents, protokollTool } = require('./tails');
 const { classify, label: toolName, windowFor } = require('./windows');
 const { buildJobs, taskFromLine, isUrl } = require('./jobs');
+const { Dock, screenRect } = require('./dock');
 
 const PLATFORM = P.WIN ? 'windows' : P.MAC ? 'macos' : 'linux';
 const DEMO = process.env.KZ_DEMO === '1'; // tests: no Python, no suite
@@ -24,6 +25,8 @@ app.commandLine.appendSwitch('enable-features', 'AllowWgcWindowCapturer,AllowWgc
 
 let win = null;
 let bridge = null;
+let dock = null;
+let dockStage = null; // monitor rectangle (page CSS px) the docked window covers
 let settings = {};
 const jobs = new Map(); // id -> {proc, label, task, lines}
 let jobSeq = 0;
@@ -289,6 +292,24 @@ function ipc() {
     win.focus();
     return true;
   });
+  // docking a real tool window over the monitor (see dock.js)
+  ipcMain.handle('kz:dock', async (_e, sourceId, stage) => {
+    if (!dock.supported()) return { ok: false, error: 'Andocken gibt es nur auf macOS und Windows.' };
+    if (P.MAC && !systemPreferences.isTrustedAccessibilityClient(false)) {
+      systemPreferences.isTrustedAccessibilityClient(true); // macOS shows its dialog once
+      return { ok: false, error: 'access' };
+    }
+    dockStage = stage;
+    return dock.dock(String(sourceId), screenRect(win.getContentBounds(), stage));
+  });
+  ipcMain.handle('kz:dock-follow', (_e, stage) => {
+    dockStage = stage;
+    if (dock.docked) dock.follow(screenRect(win.getContentBounds(), stage));
+    return true;
+  });
+  ipcMain.handle('kz:dock-release', () => { dockStage = null; return dock.release(); });
+  ipcMain.handle('kz:dock-state', () => dock.state());
+  ipcMain.handle('kz:open-access-settings', () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'));
   ipcMain.handle('kz:open-screen-settings', () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'));
   ipcMain.handle('kz:pick', async (_e, kind) => {
     const r = await dialog.showOpenDialog(win, {
@@ -370,6 +391,11 @@ function createWindow() {
   };
   win.on('resize', debounce(remember, 600));
   win.on('move', debounce(remember, 600));
+  // a docked tool window moves along with the app
+  const follow = () => { if (dock && dock.docked && dockStage) dock.follow(screenRect(win.getContentBounds(), dockStage)); };
+  win.on('move', follow);
+  win.on('resize', follow);
+  win.on('minimize', () => { if (dock && dock.docked) dock.release(); });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 }
 
@@ -411,6 +437,7 @@ if (!app.requestSingleInstanceLock()) {
     guardWebviews();
     ipc();
     createWindow();
+    dock = new Dock({ platform: PLATFORM, toScreen: (r) => (P.WIN ? screen.dipToScreenRect(win, r) : r) });
     startBridge();
     if (!DEMO) startTails();
     embedMark();
@@ -420,6 +447,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('before-quit', () => {
     timers.forEach(clearInterval);
     if (bridge) bridge.stop();
+    if (dock) dock.stop();
     try {
       fs.rmSync(P.paths().embedMark, { force: true });
     } catch { /* gone */ }

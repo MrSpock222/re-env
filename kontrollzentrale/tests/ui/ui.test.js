@@ -71,6 +71,34 @@ test('tool monitor: picks follow clicks, survive redraws, Automatisch returns to
   await page.close();
 });
 
+test('a click into the monitor docks the real window, it follows the layout, Lösen puts it back', async () => {
+  const { page, errors } = await open('scene=busy&platform=macos');
+  assert.match(await page.textContent('#caption'), /Klicken zum Bedienen/);
+  assert.ok(await page.locator('#btnUndock[hidden]').count(), 'no Lösen before docking');
+  await page.click('#stage');
+  await page.waitForFunction(() => window.__dock);
+  const d = await page.evaluate(() => window.__dock);
+  assert.equal(d.id, 'window:1', 'the window shown is docked');
+  const box = await page.locator('#stage').boundingBox();
+  assert.ok(Math.abs(d.stage.x - box.x) < 1 && Math.abs(d.stage.width - box.width) < 1, 'over the monitor area');
+  assert.match(await page.textContent('#caption'), /angedockt/);
+  // drag the splitter between console and right column: the monitor moves, the window follows
+  const sp = await page.locator('.split[data-split="right"]').boundingBox();
+  await page.mouse.move(sp.x + sp.width / 2, sp.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(sp.x - 120, sp.y + 200, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForFunction(() => window.__dock && window.__dock.follows > 0, null, { timeout: 3000 });
+  const moved = await page.evaluate(() => window.__dock.stage);
+  const box2 = await page.locator('#stage').boundingBox();
+  assert.ok(Math.abs(moved.x - box2.x) < 1, 'follows to the new place');
+  await page.click('#btnUndock');
+  assert.equal(await page.evaluate(() => window.__dock), null);
+  assert.match(await page.textContent('#caption'), /Klicken zum Bedienen/);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 test('windows layout shows the sandbox', async () => {
   const { page, errors } = await open('scene=busy&platform=windows');
   assert.match(await page.textContent('#suiteList'), /Sandbox/);

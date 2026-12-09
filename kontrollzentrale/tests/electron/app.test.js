@@ -56,6 +56,10 @@ test('the app starts, talks to the suite and fills the window', { timeout: 18000
     assert.match(await win.textContent('#term'), /Notiz aus dem Test/);
     // the app marks itself for the hooks (tools stay behind it)
     assert.ok(fs.existsSync(path.join(root, 'kz-embed')), 'kz-embed written');
+    // docking answers: on Linux it says it is not available, elsewhere a missing window is refused
+    const dockRes = await win.evaluate(() => window.kz.dock('window:999999:0', { x: 10, y: 10, width: 400, height: 300 }));
+    assert.equal(dockRes.ok, false, JSON.stringify(dockRes));
+    assert.equal(await win.evaluate(() => window.kz.dockState()), null);
     // window capture answers (an empty list is fine on a runner)
     const sources = await win.evaluate(() => Promise.race([window.kz.sources(false), new Promise((r) => setTimeout(() => r('timeout'), 15000))]));
     assert.ok(Array.isArray(sources) || sources === 'timeout');
