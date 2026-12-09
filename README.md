@@ -219,7 +219,7 @@ window (Windows) and the re-tools log window.
   container or the offline Windows Sandbox with x64dbg / Procmon, never on the host; auto:
   the agents start static and switch on dynamic runs or sandbox network themselves when the
   goal needs them, within the same limits, and record why), `--model
-  opus|sonnet|fable|haiku|<id>`, `--effort low|medium|high|xhigh|max`, `--name TEXT`, `--own`
+  opus|sonnet|mythos|haiku|<id>`, `--effort low|medium|high|xhigh|max`, `--name TEXT`, `--own`
   (your own program: put it on the workspace trusted list), `--no-watch`; `--watch TASK_ID`
   follows a task that is already running; `--complete TASK_ID` marks a task done by hand
   (e.g. a paused one whose remaining goals no longer matter; every result stays, its coverage

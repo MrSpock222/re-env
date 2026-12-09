@@ -11,7 +11,7 @@
   const now = Date.now();
   const busy = scene === 'busy';
 
-  const models = [{ key: 'opus', label: 'Opus 5.5' }, { key: 'sonnet', label: 'Sonnet 5.5' }, { key: 'fable', label: 'Fable 5.2' }, { key: 'haiku', label: 'Haiku 5.5' }];
+  const models = [{ key: 'opus', label: 'Opus 5.5' }, { key: 'sonnet', label: 'Sonnet 5.5' }, { key: 'mythos', label: 'Mythos 5.2' }, { key: 'haiku', label: 'Haiku 5.5' }];
   const tasks = busy ? [
     { id: '6', name: 'spool-0.2.3-beta.1_x64-setup.exe static analysis', status: 'running', goals_met: 3, goals_total: 7, findings: { critical: 0, high: 0, medium: 1, low: 3, info: 2 }, created: now / 1000 - 1500 },
     { id: '5', name: 'spool-0.2.2_x64-setup.exe static analysis', status: 'completed', goals_met: 7, goals_total: 7, findings: { low: 3, info: 4 }, created: now / 1000 - 86400 },
@@ -143,6 +143,7 @@
     return canvases[tool];
   }
   const sources = busy ? [
+    { id: 'window:5', name: 'Ghidra: Live', tool: 'ghidra', label: 'Ghidra' },   // the project window comes first on macOS
     { id: 'window:1', name: 'CodeBrowser: Live:/spool.exe', tool: 'ghidra', label: 'Ghidra' },
     ...(platform === 'windows' ? [{ id: 'window:4', name: 'Windows Sandbox', tool: 'sandbox', label: 'Sandbox' }] : [
       { id: 'window:2', name: 'ImHex - spool.exe', tool: 'imhex', label: 'ImHex' },
