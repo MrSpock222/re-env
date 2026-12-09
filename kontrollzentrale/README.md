@@ -121,7 +121,29 @@ npm run test:electron      # the real app against a stand-in ~/re-env (KZ_APP=<b
 Browser preview without Electron: open `src/renderer/index.html?scene=busy&platform=windows`
 (`scene=empty|down`, `platform=macos|windows`).
 
-CI (`.github/workflows/kontrollzentrale.yml`): logic, Python and UI tests on Linux; on macOS
-and Windows the tests, the build and the packaged app started with Playwright. What CI cannot
-show: the capture of real tool windows (runners have none, and macOS needs the permission),
+CI (`.github/workflows/kontrollzentrale.yml`) runs on Niklas' own Linux server, a
+self-hosted GitHub Actions runner (GitHub's own runners are paid and were stopped by billing
+in Dec 2026). There: logic, Python and UI tests, the packaged Linux app and the sources started
+under Xvfb with Playwright, and the Windows installer built in Docker
+(`electronuserland/builder:wine`; skipped with a warning when the server has no Docker).
+The Mac app is built and checked by `install-macos.sh` on the Mac itself. Repository variable
+`KZ_RUNNERS=github` (Settings > Secrets and variables > Actions > Variables) moves all jobs
+back to GitHub's runners and adds the macOS/Windows build and app test there.
+
+Set up the server once (Debian/Ubuntu, normal user with sudo):
+
+```bash
+git clone https://github.com/MrSpock222/re-env && cd re-env
+bash kontrollzentrale/ci/setup-runner-linux.sh --with-docker
+```
+
+It installs git, Python, Xvfb and the libraries Electron needs (plus Docker with
+`--with-docker`), downloads the current runner to `~/actions-runner-re-env`, registers it
+(token from `gh` if signed in, else pasted from repo Settings > Actions > Runners > New
+self-hosted runner) and starts it as a systemd service. `--remove` unregisters it. The runner
+only takes jobs of this private repository. While the server is off, jobs wait (up to 24 h).
+
+Local runs on the server or any Linux box: `KZ_NO_SANDBOX=1 xvfb-run -a npm run test:electron`
+(`--no-sandbox` because Ubuntu 24.04 blocks Chromium's user-namespace sandbox for unpacked
+Electron). What CI cannot show: the capture of real tool windows, the macOS permission flow,
 the embedded console against a running ARTEX, and Windows Sandbox.

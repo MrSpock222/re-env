@@ -15,29 +15,103 @@ concurrency:
   group: kz-${{ github.ref }}
   cancel-in-progress: true
 
+# Where the jobs run: by default on Niklas' own Linux server (self-hosted runner, labels
+# self-hosted + Linux; setup: kontrollzentrale/ci/setup-runner-linux.sh). There: logic,
+# Python and UI tests, the real app started under Xvfb, and the Windows build in Docker.
+# The Mac app is built by kontrollzentrale/install-macos.sh on the Mac itself.
+# Repository variable KZ_RUNNERS=github moves everything to GitHub's runners (costs Actions
+# minutes) and adds the build + app test on macOS and Windows.
+
 jobs:
   ui:
     name: Logic and UI tests (Linux)
-    runs-on: ubuntu-latest
-    defaults: { run: { working-directory: kontrollzentrale } }
+    runs-on: ${{ vars.KZ_RUNNERS == 'github' && 'ubuntu-latest' || fromJSON('["self-hosted","Linux"]') }}
+    timeout-minutes: 30
+    defaults: { run: { working-directory: kontrollzentrale, shell: bash } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: kontrollzentrale/package-lock.json }
       - uses: actions/setup-python@v5
+        if: vars.KZ_RUNNERS == 'github'
         with: { python-version: '3.13' }
+      - name: Python
+        run: bash ci/python-env.sh
       - run: npm ci --no-audit --no-fund
         env: { ELECTRON_SKIP_BINARY_DOWNLOAD: '1' }
       - run: npm test
-      - run: python -m unittest discover tests/python -v
-      - run: npx playwright install --with-deps chromium
+      - run: '"$PY" -m unittest discover tests/python -v'
+      # system libraries: on GitHub's runner here, on the own server once by setup-runner-linux.sh
+      - run: npx playwright install ${{ vars.KZ_RUNNERS == 'github' && '--with-deps' || '' }} chromium
       - run: npm run test:ui
       - uses: actions/upload-artifact@v4
         if: always()
+        continue-on-error: true   # artifact storage is billed too
         with: { name: screenshots-ui, path: kontrollzentrale/test-results/, if-no-files-found: ignore }
+
+  linux-app:
+    name: App starts (Linux, Electron)
+    runs-on: ${{ vars.KZ_RUNNERS == 'github' && 'ubuntu-latest' || fromJSON('["self-hosted","Linux"]') }}
+    timeout-minutes: 30
+    defaults: { run: { working-directory: kontrollzentrale, shell: bash } }
+    env: { KZ_NO_SANDBOX: '1' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: kontrollzentrale/package-lock.json }
+      - uses: actions/setup-python@v5
+        if: vars.KZ_RUNNERS == 'github'
+        with: { python-version: '3.13' }
+      - name: Python
+        run: bash ci/python-env.sh
+      - name: Xvfb and Electron's libraries (GitHub runner only)
+        if: vars.KZ_RUNNERS == 'github'
+        run: sudo apt-get update -q && sudo apt-get install -yq xvfb libgtk-3-0 libnss3 libgbm1 libasound2t64 libxss1
+      - run: npm ci --no-audit --no-fund
+      - name: Build (Linux, unpacked)
+        run: npx electron-builder --linux dir --publish never
+      - name: Packaged app starts (Electron test)
+        run: xvfb-run -a npm run test:electron
+        env: { KZ_APP: dist/linux-unpacked/kontrollzentrale }
+      - name: Sources start (Electron test)
+        run: xvfb-run -a npm run test:electron
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with: { name: screenshots-linux, path: kontrollzentrale/test-results/, if-no-files-found: ignore }
+
+  windows-build:
+    name: Windows build (Docker, Wine)
+    runs-on: ${{ vars.KZ_RUNNERS == 'github' && 'ubuntu-latest' || fromJSON('["self-hosted","Linux"]') }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the Windows installer in electron-builder's Wine image
+        shell: bash
+        run: |
+          if ! docker info >/dev/null 2>&1; then
+            echo "::warning::No Docker on this runner: Windows build skipped (install-windows.ps1 builds it on the PC)."
+            exit 0
+          fi
+          out="$RUNNER_TEMP/kz-win"; rm -rf "$out"; mkdir -p "$out"
+          # sources read-only, build inside the container, only the results come back (owned by the runner user)
+          docker run --rm -v "$PWD":/src:ro -v "$out":/out electronuserland/builder:wine bash -ec "
+            mkdir -p /build && cp -r /src/kontrollzentrale /build/ && cp /src/control_bridge.py /build/
+            cd /build/kontrollzentrale && rm -rf node_modules dist
+            npm ci --no-audit --no-fund
+            CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --win --publish never
+            cp dist/*.exe dist/*.zip /out/ && ls -la /out && chown -R $(id -u):$(id -g) /out"
+          ls -la "$out"
+          ls "$out"/*.exe >/dev/null
+          echo "KZ_WIN_OUT=$out" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        if: env.KZ_WIN_OUT != ''
+        continue-on-error: true
+        with: { name: Kontrollzentrale-Windows, path: '${{ env.KZ_WIN_OUT }}/*', retention-days: 14 }
 
   app:
     name: App ${{ matrix.os }}
+    if: vars.KZ_RUNNERS == 'github'
     strategy:
       fail-fast: false
       matrix:
@@ -45,6 +119,7 @@ jobs:
           - { os: macos-latest, dist: '--mac --arm64 --x64', app: 'dist/mac-arm64/Kontrollzentrale.app/Contents/MacOS/Kontrollzentrale' }
           - { os: windows-latest, dist: '--win', app: 'dist/win-unpacked/Kontrollzentrale.exe' }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     defaults: { run: { working-directory: kontrollzentrale, shell: bash } }
     steps:
       - uses: actions/checkout@v4
@@ -52,9 +127,11 @@ jobs:
         with: { node-version: 22, cache: npm, cache-dependency-path: kontrollzentrale/package-lock.json }
       - uses: actions/setup-python@v5
         with: { python-version: '3.13' }
+      - name: Python
+        run: bash ci/python-env.sh
       - run: npm ci --no-audit --no-fund
       - run: npm test
-      - run: python -m unittest discover tests/python -v
+      - run: '"$PY" -m unittest discover tests/python -v'
       - name: re-focus.sh keeps tools behind the app (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -79,8 +156,10 @@ jobs:
         run: npm run test:electron
       - uses: actions/upload-artifact@v4
         if: always()
+        continue-on-error: true
         with: { name: 'screenshots-${{ runner.os }}', path: kontrollzentrale/test-results/, if-no-files-found: ignore }
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: Kontrollzentrale-${{ runner.os }}
           path: |
