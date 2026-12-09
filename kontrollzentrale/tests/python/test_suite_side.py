@@ -1,0 +1,130 @@
+"""The suite side of the Kontrollzentrale: control_bridge.py, the re_start.py options it
+uses (--with, --no-preflight, the @kz line) and the workspace focus/embed files.
+Runs on Windows, macOS and Linux without Docker or ARTEX:  python -m unittest discover tests/python"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[3]
+TMP = tempfile.mkdtemp(prefix="kz-root-")
+os.environ["RE_ENV_HOME"] = TMP
+os.environ["ARTEX_URL"] = "http://127.0.0.1:9"   # nothing listens there
+sys.path.insert(0, str(REPO))
+
+import re_start as rs  # noqa: E402
+import workspace as ws  # noqa: E402
+
+
+class FakeClient:
+    def __init__(self):
+        self.calls = []
+
+    def request(self, method, path, body=None):
+        self.calls.append((method, path, body))
+        if path == "/api/tasks" and method == "POST":
+            return 200, json.dumps({"id": 42})
+        return 200, "{}"
+
+
+class ReStartTest(unittest.TestCase):
+    def test_create_task_copies_extra_files_and_names_them(self):
+        d = Path(tempfile.mkdtemp())
+        main, dll = d / "app.exe", d / "helper.dll"
+        main.write_bytes(b"MZ" + b"\0" * 2000)
+        dll.write_bytes(b"MZ" + b"\1" * 2000)
+        c = FakeClient()
+        tid = rs.create_task(c, main, "goal", "name", extras=[dll, main])
+        self.assertEqual(tid, "42")
+        body = c.calls[0][2]
+        self.assertIn("helper.dll", body["description"])
+        self.assertTrue((rs.TASKS_DIR / "42" / "helper.dll").is_file())
+        self.assertTrue((rs.TASKS_DIR / "42" / "app.exe").is_file())
+
+    def test_log_window_is_skipped_inside_the_app(self):
+        os.environ["RE_ENV_KZ"] = "1"
+        try:
+            self.assertEqual(rs.ensure_log_window(), "in der Kontrollzentrale")
+        finally:
+            os.environ.pop("RE_ENV_KZ")
+
+    def test_options_exist(self):
+        out = subprocess.run([sys.executable, str(REPO / "re_start.py"), "--help"], capture_output=True, text=True,
+                             env=dict(os.environ, PYTHONIOENCODING="utf-8")).stdout
+        self.assertIn("--with", out)
+        self.assertIn("--no-preflight", out)
+
+    def test_kz_mark(self):
+        import io
+        from contextlib import redirect_stdout
+        os.environ["RE_ENV_KZ"] = "1"
+        try:
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rs.kz_mark("7")
+            self.assertEqual(buf.getvalue().strip(), "@kz task=7")
+        finally:
+            os.environ.pop("RE_ENV_KZ")
+
+
+class WorkspaceTest(unittest.TestCase):
+    def test_embedded_follows_the_mark_and_force_front(self):
+        ws.KZ_MARK.unlink(missing_ok=True)
+        self.assertFalse(ws.embedded())
+        ws.KZ_MARK.parent.mkdir(parents=True, exist_ok=True)
+        ws.KZ_MARK.write_text("{}")
+        self.assertTrue(ws.embedded())
+        os.environ["RE_ENV_FORCE_FRONT"] = "1"
+        try:
+            self.assertFalse(ws.embedded())
+        finally:
+            os.environ.pop("RE_ENV_FORCE_FRONT")
+        old = time.time() - 300
+        os.utime(ws.KZ_MARK, (old, old))
+        self.assertFalse(ws.embedded())
+
+    def test_focus_event(self):
+        ws.focus_event("imhex", "/x/spool.exe", select=[1, 2])
+        last = json.loads(ws.FOCUS_LOG.read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual((last["tool"], last["file"], last["select"]), ("imhex", "spool.exe", [1, 2]))
+
+
+class BridgeTest(unittest.TestCase):
+    def test_json_lines_protocol(self):
+        p = subprocess.Popen([sys.executable, "-u", str(REPO / "control_bridge.py")], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, text=True, encoding="utf-8", env=dict(os.environ))
+        try:
+            self.assertEqual(json.loads(p.stdout.readline())["event"], "ready")
+            f = Path(TMP) / "sample.bin"
+            f.write_bytes(b"\0" * 64)
+            for i, (cmd, args) in enumerate([("hello", {}), ("inspect", {"path": str(f)}), ("nope", {})], 1):
+                p.stdin.write(json.dumps({"id": i, "cmd": cmd, "args": args}) + "\n")
+            p.stdin.flush()
+            answers = {}
+            while len(answers) < 3:
+                m = json.loads(p.stdout.readline())
+                answers[m["id"]] = m
+            self.assertTrue(answers[1]["ok"])
+            self.assertIn("opus", [m["key"] for m in answers[1]["result"]["models"]])
+            self.assertEqual(answers[2]["result"]["kind"], "file")
+            self.assertEqual(len(answers[2]["result"]["sha256"]), 64)
+            self.assertFalse(answers[3]["ok"])
+        finally:
+            p.stdin.close()
+            p.wait(10)
+
+    def test_status_without_suite(self):
+        r = subprocess.run([sys.executable, str(REPO / "control_bridge.py"), "status"], capture_output=True, text=True,
+                           encoding="utf-8", env=dict(os.environ), timeout=120)
+        st = json.loads(r.stdout)
+        keys = [p["key"] for p in st["parts"]]
+        self.assertEqual(keys[:5], ["docker", "artex", "launcher", "retools", "ghidra"])
+        self.assertFalse(next(p for p in st["parts"] if p["key"] == "artex")["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()

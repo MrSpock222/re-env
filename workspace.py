@@ -77,6 +77,34 @@ HOOK_MAP = {
 }
 
 
+KZ_MARK = ROOT / "kz-embed"            # written every few seconds while the Kontrollzentrale runs
+FOCUS_LOG = ROOT / "logs" / "focus.jsonl"
+
+
+def embedded() -> bool:
+    """True while the Kontrollzentrale is open: it shows the tool windows itself (live capture),
+    so the tools open and follow Claude without being pulled in front of the app. The app's own
+    "open window" button sets RE_ENV_FORCE_FRONT=1 to really bring one to the front."""
+    if os.environ.get("RE_ENV_FORCE_FRONT") == "1":
+        return False
+    try:
+        return time.time() - KZ_MARK.stat().st_mtime < 90
+    except OSError:
+        return False
+
+
+def focus_event(tool: str, file: str = "", **extra) -> None:
+    """Tells the Kontrollzentrale which tool Claude works in now (its live view follows)."""
+    try:
+        FOCUS_LOG.parent.mkdir(parents=True, exist_ok=True)
+        if FOCUS_LOG.is_file() and FOCUS_LOG.stat().st_size > 1 << 20:
+            FOCUS_LOG.write_text("", encoding="utf-8")
+        with FOCUS_LOG.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"t": time.time(), "tool": tool, "file": Path(file).name if file else "", **extra}) + "\n")
+    except OSError:
+        pass
+
+
 def load_state() -> dict:
     try:
         return json.loads(STATE.read_text(encoding="utf-8"))
@@ -331,6 +359,9 @@ if os.name == "nt":
             h = find_window("CodeBrowser", "Ghidra") if tool == "ghidra" else find_window("RE-Protokoll", "re-tools log")
             if not h:
                 return f"{tool} window not found"
+            focus_event(tool)
+            if embedded():
+                return f"{tool} is shown live in the Kontrollzentrale"
             st = load_state()
             if st.get(f"placed_{tool}") != int(h):
                 sb = sandbox_window()
@@ -373,7 +404,9 @@ if os.name == "nt":
             cmd["select"] = [int(select[0]), int(select[1])]
         tmp.write_text(json.dumps(cmd), encoding="utf-8")
         tmp.rename(tmp.with_suffix(".json"))
-        front(sandbox_window())
+        focus_event(tool, file, **({"select": cmd["select"]} if "select" in cmd else {}))
+        if not embedded():
+            front(sandbox_window())
         return (f"{tool} in front in the workspace" + (f" with {Path(file).name}" if file else "")
                 + (f", bytes {select[0]:#x}-{select[1]:#x} selected" if "select" in cmd else "") + note)
 
@@ -437,6 +470,7 @@ end tell''')
         # a hexdump the agent reads opens ImHex even when it is not running yet
         mode = "--start" if (not auto or (tool == "imhex" and select)) else "--auto"
         args = ["bash", str(FOCUS), mode, tool] + ([file] if file else [])
+        focus_event(tool, file, **({"select": select} if select else {}))
         r = subprocess.run(args, capture_output=True, text=True, timeout=90, input="{}" if mode == "--auto" else None)
         time.sleep(1)
         out = (r.stdout or r.stderr or "done").strip()
@@ -446,7 +480,7 @@ end tell''')
             subprocess.run([_imhex_bin(), "--select", str(int(select[0])), str(int(select[1]))],
                            capture_output=True, timeout=30)
             out += f", bytes {select[0]:#x}-{select[1]:#x} selected"
-        if tool != "log":
+        if tool != "log" and not embedded():
             _right_half_front()
         return out
 

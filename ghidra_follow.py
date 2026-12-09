@@ -161,7 +161,19 @@ async def _goto(binary: str, target: str, kind: str) -> str:
             return ("error: " if r.isError else "") + " ".join(text.split())[:200]
 
 
+def focus_event(binary: str, target: str) -> None:
+    """Tells the Kontrollzentrale that Ghidra moves now (its live view switches to Ghidra)."""
+    try:
+        f = ROOT / "logs" / "focus.jsonl"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with open(f, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"t": time.time(), "tool": "ghidra", "file": binary.lstrip("/@"), "target": target}) + "\n")
+    except OSError:
+        pass
+
+
 def goto(binary: str, target: str, kind: str = "function") -> None:
+    focus_event(binary, target)
     try:
         res = asyncio.run(asyncio.wait_for(_goto(binary, target, kind), 30))
         log(f"{binary} {kind} {target}: {res}")

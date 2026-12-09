@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self'">
+<title>Kontrollzentrale</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app" class="app">
+  <header class="topbar">
+    <div class="brand" title="re-env Kontrollzentrale">
+      <svg class="glyph" viewBox="0 0 20 20" aria-hidden="true"><rect x="1.5" y="3.5" width="17" height="11" rx="1.5"/><path d="M6 17.5h8"/><circle cx="15" cy="6.5" r="1.4" class="glyph-tally"/></svg>
+      <span class="brand-name">Kontrollzentrale</span>
+      <span class="host" id="host"></span>
+    </div>
+    <div class="task-switch">
+      <button id="taskBtn" class="task-btn" aria-haspopup="listbox" aria-expanded="false">
+        <span class="state-dot" id="taskDot"></span>
+        <span id="taskLabel" class="task-label">Kein Lauf gewählt</span>
+        <svg class="caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 4l3 3 3-3"/></svg>
+      </button>
+      <div id="taskMenu" class="menu" role="listbox" hidden></div>
+    </div>
+    <div class="spacer"></div>
+    <button id="btnCheck" class="btn">Suite prüfen</button>
+    <button id="btnNew" class="btn primary">Neue Analyse</button>
+    <button id="btnSettings" class="icon-btn" aria-label="Einstellungen" title="Einstellungen">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h9M15 6h2M3 14h2M8 14h9"/><circle cx="13.5" cy="6" r="1.8"/><circle cx="6.5" cy="14" r="1.8"/></svg>
+    </button>
+  </header>
+
+  <main class="grid" id="grid">
+    <aside class="side" id="side" aria-label="Status">
+      <section class="block" id="blkSuite">
+        <h2>Suite</h2>
+        <ul class="suite" id="suiteList"></ul>
+      </section>
+      <section class="block" id="blkRun">
+        <h2>Aktueller Lauf</h2>
+        <div id="runBox" class="run"></div>
+      </section>
+      <section class="block" id="blkNow">
+        <h2>Gerade</h2>
+        <ol id="nowList" class="now"></ol>
+      </section>
+      <section class="block" id="blkAgents">
+        <h2>Agenten <span class="count" id="agentCount"></span></h2>
+        <ul id="agentList" class="agents"></ul>
+      </section>
+      <section class="block" id="blkApprovals" hidden>
+        <h2>Freigaben</h2>
+        <div id="approvalBox"></div>
+      </section>
+      <section class="block" id="blkFindings">
+        <h2>Findings <span class="count" id="findingCount"></span></h2>
+        <ul id="findingList" class="findings"></ul>
+      </section>
+    </aside>
+
+    <div class="split v" data-split="left" title="Ziehen zum Ändern, Doppelklick setzt zurück"></div>
+
+    <section class="center" aria-label="ARTEX-Konsole">
+      <div class="console-bar">
+        <button class="icon-btn small" data-nav="back" aria-label="Zurück" title="Zurück"><svg viewBox="0 0 20 20"><path d="M12 5l-5 5 5 5"/></svg></button>
+        <button class="icon-btn small" data-nav="forward" aria-label="Vor" title="Vor"><svg viewBox="0 0 20 20"><path d="M8 5l5 5-5 5"/></svg></button>
+        <button class="icon-btn small" data-nav="reload" aria-label="Neu laden" title="Neu laden"><svg viewBox="0 0 20 20"><path d="M15.5 10a5.5 5.5 0 1 1-1.8-4.1M14 3v3.2h-3.2"/></svg></button>
+        <nav class="console-tabs">
+          <button data-page="dashboard">Übersicht</button>
+          <button data-page="task">Lauf</button>
+          <button data-page="findings">Findings</button>
+          <button data-page="approvals">Freigaben</button>
+          <button data-page="agents">Agenten</button>
+        </nav>
+        <span class="url" id="consoleUrl"></span>
+        <button class="btn small" id="btnBrowser" title="Im Standardbrowser öffnen">Im Browser</button>
+      </div>
+      <div class="console-wrap" id="consoleWrap">
+        <div id="consoleDown" class="console-down" hidden>
+          <p class="down-title" id="downTitle">ARTEX antwortet nicht</p>
+          <p class="down-text" id="downText">Die Konsole erscheint hier, sobald ARTEX läuft.</p>
+          <button class="btn primary" id="btnDownCheck">Suite prüfen und starten</button>
+        </div>
+      </div>
+    </section>
+
+    <div class="split v" data-split="right" title="Ziehen zum Ändern, Doppelklick setzt zurück"></div>
+
+    <section class="right" id="right">
+      <div class="monitor" id="monitor" aria-label="Tool-Monitor">
+        <div class="mon-head">
+          <h2>Tool-Monitor</h2>
+          <div class="channels" id="channels" role="tablist"></div>
+          <button class="btn small" id="btnRaise" title="Das echte Fenster nach vorn holen, um darin zu arbeiten" disabled>Fenster öffnen</button>
+        </div>
+        <div class="stage" id="stage">
+          <video id="video" muted playsinline></video>
+          <div class="stage-empty" id="stageEmpty"></div>
+          <div class="caption" id="caption" hidden></div>
+        </div>
+        <div class="strip" id="strip"></div>
+      </div>
+      <div class="split h" data-split="monitor" title="Ziehen zum Ändern, Doppelklick setzt zurück"></div>
+      <div class="terms" aria-label="Live-Terminals">
+        <div class="term-head">
+          <div class="tabs" role="tablist" id="termTabs"></div>
+          <input class="filter" id="termFilter" type="search" placeholder="Filtern" aria-label="Zeilen filtern">
+          <button class="icon-btn small" id="btnClear" aria-label="Ansicht leeren" title="Ansicht leeren"><svg viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15"/></svg></button>
+        </div>
+        <div class="term" id="term" tabindex="0"></div>
+        <button class="jump" id="btnJump" hidden>Neue Zeilen</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="statusbar" id="statusbar"></footer>
+</div>
+
+<div class="drop" id="drop" hidden>
+  <div class="drop-frame">
+    <p class="drop-title">Loslassen, um eine Analyse vorzubereiten</p>
+    <p class="drop-text">Dateien, mehrere Dateien, Ordner oder Links</p>
+  </div>
+</div>
+
+<dialog id="newDlg" class="sheet" aria-labelledby="newTitle">
+  <form method="dialog" id="newForm" class="sheet-body" novalidate>
+    <header class="sheet-head">
+      <h2 id="newTitle">Neue Analyse</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Schließen"><svg viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15"/></svg></button>
+    </header>
+
+    <div class="sheet-scroll">
+      <fieldset class="field">
+        <legend>Was analysiert wird</legend>
+        <div class="targets-drop" id="targetsDrop">
+          <ul class="targets" id="targetList"></ul>
+          <div class="target-add">
+            <button type="button" class="btn small" id="btnPickFiles">Dateien wählen</button>
+            <button type="button" class="btn small" id="btnPickFolder">Ordner wählen</button>
+            <input type="text" id="linkInput" class="input" placeholder="Link oder Host, z. B. https://example.com" aria-label="Link">
+            <button type="button" class="btn small" id="btnAddLink">Hinzufügen</button>
+          </div>
+        </div>
+        <div class="grouping" id="grouping" hidden>
+          <label class="radio"><input type="radio" name="grouping" value="together" checked> Zusammen, Hauptdatei
+            <select id="mainSelect" class="input inline"></select></label>
+          <label class="radio"><input type="radio" name="grouping" value="each"> Jede Datei als eigene Analyse</label>
+        </div>
+      </fieldset>
+
+      <fieldset class="field">
+        <legend>Was soll herausgefunden werden</legend>
+        <textarea id="goal" class="input" rows="3" placeholder="Leer lassen für die vollständige Sicherheitsbewertung: Toolchain, Packer, Netzwerk, Geheimnisse, Update und Signatur, Schwachstellen als Findings."></textarea>
+      </fieldset>
+
+      <fieldset class="field" id="fsMode">
+        <legend>Modus für Dateien</legend>
+        <div class="seg" id="segMode">
+          <button type="button" data-v="static" class="on">Statisch</button>
+          <button type="button" data-v="dynamic">Dynamisch</button>
+          <button type="button" data-v="auto">Auto</button>
+        </div>
+        <p class="hint" id="modeHint"></p>
+      </fieldset>
+
+      <fieldset class="field" id="fsWeb" hidden>
+        <legend>Modus für Websites</legend>
+        <div class="seg" id="segWeb">
+          <button type="button" data-v="passive" class="on">Passiv</button>
+          <button type="button" data-v="active">Aktiv</button>
+          <button type="button" data-v="auto">Auto</button>
+        </div>
+        <p class="hint" id="webHint"></p>
+        <label class="stack">Weitere Hosts im Scope
+          <input type="text" id="webScope" class="input" placeholder="api.example.com, 10.0.0.0/24 (optional)"></label>
+        <label class="check required"><input type="checkbox" id="authorized"> Das Ziel gehört mir, oder ich darf es schriftlich testen.</label>
+      </fieldset>
+
+      <div class="two">
+        <fieldset class="field">
+          <legend>Modell</legend>
+          <div class="seg" id="segModel"></div>
+        </fieldset>
+        <fieldset class="field">
+          <legend>Effort</legend>
+          <div class="seg" id="segEffort"></div>
+        </fieldset>
+      </div>
+
+      <fieldset class="field" id="fsOwn">
+        <legend>Eigenes Programm</legend>
+        <label class="check"><input type="checkbox" id="own"> Das ist mein eigenes Programm</label>
+        <p class="hint">Kommt auf die Vertrauensliste. Bei dynamisch oder auto darf die Sandbox dann Netz bekommen, und die Agenten dürfen die eigenen Server des Programms lesend abfragen.</p>
+        <div id="ownNet" hidden>
+          <label class="stack">Server, die du schon kennst
+            <input type="text" id="scope" class="input" placeholder="update.example.com (optional, die übrigen finden die Agenten)"></label>
+          <label class="check"><input type="checkbox" id="autoApprove" checked> Unkritische Server automatisch freigeben</label>
+          <p class="hint">Unkritisch heißt: im Programm genannt, nur lesend, Port 80/443, kein sensibler Dienst. Alles andere wartet unter Freigaben auf dich.</p>
+        </div>
+      </fieldset>
+
+      <fieldset class="field" id="fsHistory" hidden>
+        <legend>Frühere Läufe dieses Programms</legend>
+        <ul class="history" id="historyList"></ul>
+        <label class="check"><input type="checkbox" id="useHistory" checked> Darauf aufbauen (Findings, Fakten, Notizen und Ghidra-Import übernehmen)</label>
+      </fieldset>
+
+      <details class="more">
+        <summary>Weitere Optionen</summary>
+        <label class="stack">Name des Laufs
+          <input type="text" id="runName" class="input" placeholder="Standard: Datei und Modus"></label>
+        <label class="check"><input type="checkbox" id="skipCheck"> Suite-Check beim Start überspringen</label>
+      </details>
+    </div>
+
+    <footer class="sheet-foot">
+      <p class="summary" id="summary"></p>
+      <p class="form-error" id="formError" role="alert" hidden></p>
+      <div class="foot-buttons">
+        <button type="button" class="btn" data-close>Abbrechen</button>
+        <button type="submit" class="btn primary" id="btnStart" disabled>Analyse starten</button>
+      </div>
+    </footer>
+  </form>
+</dialog>
+
+<dialog id="settingsDlg" class="modal" aria-labelledby="setTitle">
+  <form method="dialog" class="modal-body" id="settingsForm">
+    <header class="sheet-head">
+      <h2 id="setTitle">Einstellungen</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Schließen"><svg viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15"/></svg></button>
+    </header>
+    <fieldset class="field">
+      <legend>ARTEX</legend>
+      <label class="radio"><input type="radio" name="artexMode" value="local"> Auf diesem Rechner (http://127.0.0.1:8787)</label>
+      <label class="radio"><input type="radio" name="artexMode" value="remote"> Auf einem anderen Rechner</label>
+      <div id="remoteBox" class="indent">
+        <label class="stack">Adresse <input type="text" id="remoteUrl" class="input" placeholder="http://127.0.0.1:8788"></label>
+        <label class="stack">Konsolen-Passwort dort <input type="password" id="remotePw" class="input" placeholder="unverändert" autocomplete="off"></label>
+        <p class="hint">ARTEX hört nur auf 127.0.0.1. Am einfachsten per SSH-Tunnel: <code>ssh -N -L 8788:127.0.0.1:8787 user@rechner</code>, dann die Adresse oben. Neue Analysen startest du auf dem Rechner, auf dem ARTEX läuft; hier siehst du Konsole, Status und Findings.</p>
+      </div>
+    </fieldset>
+    <fieldset class="field">
+      <legend>Tool-Fenster</legend>
+      <label class="check"><input type="checkbox" id="embedTools"> Im Tool-Monitor zeigen, statt sie nach vorn zu holen</label>
+      <p class="hint">Solange die App läuft, öffnen sich Ghidra, ImHex, Detect It Easy und die Sandbox hinter der App und folgen den Agenten trotzdem. „Fenster öffnen“ im Monitor holt eins nach vorn, um darin zu arbeiten.</p>
+      <div id="screenBox" hidden>
+        <p class="hint warn-text" id="screenText"></p>
+        <button type="button" class="btn small" id="btnScreen">Bildschirmaufnahme erlauben</button>
+      </div>
+    </fieldset>
+    <dl class="facts" id="facts"></dl>
+    <footer class="foot-buttons">
+      <button type="submit" class="btn primary" id="btnSaveSettings">Speichern</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog id="confirmDlg" class="modal small" aria-labelledby="confirmTitle">
+  <form method="dialog" class="modal-body">
+    <h2 id="confirmTitle"></h2>
+    <p id="confirmText" class="hint"></p>
+    <footer class="foot-buttons">
+      <button value="no" class="btn">Abbrechen</button>
+      <button value="yes" class="btn primary" id="confirmYes"></button>
+    </footer>
+  </form>
+</dialog>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script src="mock.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

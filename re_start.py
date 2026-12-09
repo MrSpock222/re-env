@@ -33,6 +33,9 @@ analysis in ARTEX (artex-claude) and stays in the middle while it runs.
                       (ARTEX source tasks), their notes, scripts and patches are copied to
                       /workspace/previous/<task id>/, and Ghidra Live's earlier import
                       (with its renames and comments) is reused
+      --with FILE     more files that belong to FILE (DLLs, configs, data; repeatable),
+                      copied next to it into the task folder and named in the task
+      --no-preflight  skip the suite check (the Kontrollzentrale runs it itself)
       --no-browser    do not open the task in the ARTEX console (default: RE Start opens
                       it in your browser when the task starts, and with --watch)
   Started without --goal/--mode/--model/--effort in a console (the desktop icon), it asks
@@ -319,6 +322,8 @@ def ensure_workspace() -> str:
 
 def ensure_log_window() -> str:
     title = "Claude RE-Protokoll"
+    if os.environ.get("RE_ENV_KZ"):
+        return "in der Kontrollzentrale"   # the app shows the log itself
     if WIN:
         sys.path.insert(0, str(ROOT))
         try:
@@ -359,7 +364,7 @@ def preflight() -> bool:
             res = fn()
         except Exception as e:  # noqa: BLE001
             res = f"error: {e}"
-        good = res in ("ok", "started") or res.startswith(("workspace open", "workspace already", "macOS"))
+        good = res in ("ok", "started") or res.startswith(("workspace open", "workspace already", "macOS", "in der"))
         say(f"  {'OK ' if good else ('!! ' if required else '-- ')} {name}: {res}")
         ok = ok and (good or not required)
     return ok
@@ -509,6 +514,7 @@ def web_main(a, url: str) -> int:
     c = client()
     profile_id = ensure_profile(c, model or "opus", effort or "") if (model or effort) else ""
     tid = create_web_task(c, url, goal, a.name or f"{host} web {web} analysis", web, scope, profile_id)
+    kz_mark(tid)
     say(f"task {tid} started for {url} ({web}, scope {', '.join(scope)}"
         + (f", {profile_name(model or 'opus', effort or '')}" if profile_id else ", ARTEX default profile")
         + f"): {ARTEX_URL}")
@@ -702,11 +708,16 @@ def copy_previous(tid: str, runs: list[dict]) -> None:
 
 def create_task(c, file: Path, goal: str, name: str, mode: str = "static", profile_id: str = "",
                 own_net: bool = False, scope: list[str] | None = None, auto_approve: bool = False,
-                history: list[dict] | None = None, trusted: bool = False) -> str:
+                history: list[dict] | None = None, trusted: bool = False, extras: list[Path] | None = None) -> str:
     desc = (f"Reverse-engineering analysis ({mode}) of {file.name}. In the sandbox it is /workspace/{file.name}; "
             f"on the operator's host the same file is {TASKS_DIR}{os.sep}<task id>{os.sep}{file.name} (the original: {file}), "
             "readable by the host tools re-tools (file_info, detect_it_easy, strings, floss, capa, yara_scan, entropy_map, "
             "find_embedded, hexdump, radare2) and Ghidra Live. " + MODE_TEXT[mode])
+    extras = [x for x in (extras or []) if x.is_file() and x.name != file.name]
+    if extras:
+        desc += (f" The operator added {len(extras)} more file(s) that belong to it, next to it in the same folder "
+                 f"(/workspace/<name>): {', '.join(x.name for x in extras[:40])}"
+                 + (" ..." if len(extras) > 40 else "") + ". Analyse them together with the main file.")
     scope = scope or []
     if own_net:
         desc += OWN_NET_TEXT.format(tasks=f"{TASKS_DIR}{os.sep}<task id>{os.sep}downloads",
@@ -735,6 +746,9 @@ def create_task(c, file: Path, goal: str, name: str, mode: str = "static", profi
     dst = TASKS_DIR / tid
     dst.mkdir(parents=True, exist_ok=True)
     shutil.copy2(file, dst / file.name)
+    for x in extras:
+        if not (dst / x.name).exists():
+            shutil.copy2(x, dst / x.name)
     if history:
         copy_previous(tid, history)
     if own_net and auto_approve:
@@ -775,6 +789,12 @@ def approvals(c, tid: str, seen: set) -> None:
             first = ((p.get("reason") or "").splitlines() or [""])[0][:160]
             say(f"  !! waits for YOUR approval in the console (Approvals): "
                 f"{p.get('target_key') or p.get('tool_name')} ({first})")
+
+
+def kz_mark(tid: str) -> None:
+    """A line the Kontrollzentrale reads to switch to the new task."""
+    if os.environ.get("RE_ENV_KZ"):
+        print(f"@kz task={tid}", flush=True)
 
 
 def open_console(tid: str = "") -> None:
@@ -850,6 +870,10 @@ def main() -> int:
     ap.add_argument("--no-history", action="store_true", help="do not build on earlier runs of this program")
     ap.add_argument("--watch", metavar="TASK_ID")
     ap.add_argument("--complete", metavar="TASK_ID", help="mark a task done by hand (e.g. a paused one); results stay")
+    ap.add_argument("--with", dest="extras", action="append", metavar="FILE",
+                    help="more files that belong to FILE (DLLs, configs); copied next to it into the task")
+    ap.add_argument("--no-preflight", action="store_true",
+                    help="skip the suite check (the Kontrollzentrale checked it a moment ago)")
     a = ap.parse_args()
     if a.complete:
         try:
@@ -859,7 +883,9 @@ def main() -> int:
             return 1
         say(f"task {a.complete} is done now; its findings, facts, files and report stay")
         return 0
-    if not preflight():
+    if a.no_preflight:
+        say("suite check skipped (--no-preflight)")
+    elif not preflight():
         say("the suite is not ready (see !! above)")
         return 1
     try:
@@ -941,8 +967,15 @@ def main() -> int:
             say(f"  {run_label(r)}: {r['name']}, {n if n is not None else '?'} findings")
         if interactive and ask("Build on them (inherit their facts/findings, notes, Ghidra import)?", ["y", "n"], "y") != "y":
             history = []
+    extras = [Path(x).expanduser().resolve() for x in (a.extras or [])]
+    missing = [str(x) for x in extras if not x.is_file()]
+    if missing:
+        say(f"not found: {', '.join(missing)}")
+        return 1
     tid = create_task(c, f, goal, a.name or f"{f.name} {mode} analysis", mode, profile_id, own_net, scope,
-                      auto_approve, history, trusted)
+                      auto_approve, history, trusted, extras)
+    if extras:
+        say(f"also in the task folder: {', '.join(x.name for x in extras)}")
     if history:
         say(f"task {tid} builds on task(s) {', '.join(r['id'] for r in history)}:")
         for r in history:
@@ -959,6 +992,7 @@ def main() -> int:
             "they find the others in the program. "
             + ("Uncritical ones are approved automatically, the rest waits for you in the ARTEX console (Approvals)"
                if auto_approve else "Each new host waits for your approval in the ARTEX console (Approvals)"))
+    kz_mark(tid)
     say(f"task {tid} started for {f.name} ({mode}"
         + (f", {profile_name(model or 'opus', effort or '')}" if profile_id else ", ARTEX default profile")
         + f"): {ARTEX_URL}")
