@@ -193,7 +193,7 @@ analyses through `re_start.py`, so every rule below applies unchanged. The insta
 it on the machine (`kontrollzentrale/install-macos.sh`, `kontrollzentrale\install-windows.ps1`).
 With Docker, Ghidra Live, ImHex and Detect It Easy can run in a Linux container whose screen
 is the tool monitor, so you work in them inside the app and the agents drive the same tools
-(`re_gui.py`, `gui-container/`; first start builds the image). Without it, macOS asks once
+(`re_gui.py`, `gui-container/`; the first start downloads the image the CI server built). Without it, macOS asks once
 for Screen Recording (for the live picture). Details, build and tests:
 [kontrollzentrale/README.md](kontrollzentrale/README.md).
 

@@ -99,14 +99,19 @@ once more after it.
   (127.0.0.1:8765, as before), ghidra_follow.py moves it to what they read, a hexdump selects
   the bytes in ImHex, re-tools calls open the file in DIE. A tool you pinned stays in front
   (the hooks open files but do not switch, `~/re-env/gui-pin`). The first time, "Tools in die
-  App holen" builds the image (5 to 15 minutes, output in the terminal Analysen); after that
-  the container starts with the app. Files: your home folder is mounted read-only at the same
+  App holen" downloads the finished image (about 2 GB, output in the terminal Analysen);
+  after that the container starts with the app. The image is built on the first CI server
+  (runners with the label `kz-image`, which keep Docker's layer cache) and uploaded after
+  every merge to `ghcr.io/mrspock222/re-env-gui:<hash of gui-container/>` (private). The
+  download uses the GitHub CLI's login and needs the package scope once:
+  `gh auth refresh -h github.com -s read:packages`. Without access, or when the server has
+  not built these files yet, the app builds the image itself (10 to 20 minutes). Files: your home folder is mounted read-only at the same
   path (Windows: every drive read-only at `/host/<letter>`, Ghidra's import translates
   `C:\...` paths); files elsewhere are copied to `~/re-env/gui-share`. Ghidra's project is
   `~/re-env/ghidra-live-container`, tool settings stay in the Docker volume
   `re-env-gui-home`. The host's Ghidra Live must not run at the same time (same port).
   Windows-only tools (x64dbg, Procmon in the Windows Sandbox) stay real windows (docking).
-  By hand: `python re_gui.py start|stop|status|windows|show imhex FILE --select 0 63`.
+  By hand: `python re_gui.py pull|build|start|stop|status|windows|show imhex FILE --select 0 63`.
   **Groß** lays the monitor over the whole app (Esc makes it small again).
 - **Terminals**: Agenten (every planner and worker run live: tool calls, results, text;
   click an agent in the sidebar to see only its run), RE-Protokoll, Analysen, Launcher,

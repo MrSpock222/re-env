@@ -17,8 +17,11 @@ Files: the home folder is mounted read-only at the same path (macOS/Linux), driv
 /host/<letter> on Windows (pyghidra-mcp's import_binary translates C:\\... paths). Files
 outside are copied into ~/re-env/gui-share first. The tools never write to your files.
 
-  python re_gui.py build [--pull]        build the image (re-env-gui), 5 to 15 minutes
-  python re_gui.py start                 build if needed, then start (stops nothing else)
+  python re_gui.py pull                  fetch the finished image from GitHub (ghcr.io, private;
+                                         the server builds it after every merge), a few minutes
+  python re_gui.py build [--pull]        build the image here instead (re-env-gui), 10 to 20 minutes
+  python re_gui.py push                  CI: upload the built image to ghcr.io
+  python re_gui.py start                 fetch or build if needed, then start (stops nothing else)
   python re_gui.py stop
   python re_gui.py status                JSON: running, url, mcp
   python re_gui.py windows               JSON: the tool windows in the container
@@ -47,6 +50,9 @@ ROOT = Path(os.environ.get("RE_ENV_HOME", Path.home() / "re-env"))
 WIN = sys.platform == "win32"
 NAME = os.environ.get("RE_GUI_NAME", "re-env-gui")   # tests run their own next to yours
 IMAGE = "re-env-gui:latest"
+# finished images, built by the server (CI job "Tool container") and tagged with context_hash()
+REGISTRY = os.environ.get("RE_GUI_REGISTRY", "ghcr.io/mrspock222/re-env-gui")
+SOURCE_REPO = "https://github.com/MrSpock222/re-env"
 HOME_VOLUME = NAME + "-home"             # tool settings (Ghidra, ImHex) survive restarts
 VNC_PORT = int(os.environ.get("RE_GUI_PORT", "6080"))
 MCP_PORT = int(os.environ.get("RE_GUI_MCP_PORT", "8765"))
@@ -106,10 +112,11 @@ def context_hash() -> str:
     """What the image is built from: a changed file means a new build."""
     h = hashlib.sha256()
     src = _source_dir()
+    lf = lambda b: b.replace(b"\r\n", b"\n")   # same hash for a Windows checkout (CRLF)
     for n in CONTEXT_FILES:
-        h.update(n.encode() + b"\0" + (src / n).read_bytes())
+        h.update(n.encode() + b"\0" + lf((src / n).read_bytes()))
     h.update(_requirements().encode())
-    h.update(_patch_gui().read_bytes())
+    h.update(lf(_patch_gui().read_bytes()))
     return h.hexdigest()[:16]
 
 
@@ -147,7 +154,8 @@ def build(pull: bool = False, log=print) -> str:
             shutil.copy2(src / n, t / n)
         shutil.copy2(_patch_gui(), t / "patch_pyghidra_gui.py")
         (t / "requirements-gui.txt").write_text(_requirements(), encoding="utf-8")
-        args = ["docker", "build", "--platform", "linux/amd64", "-t", IMAGE, "--label", f"re-env.hash={want}"]
+        args = ["docker", "build", "--platform", "linux/amd64", "-t", IMAGE, "--label", f"re-env.hash={want}",
+                "--label", f"org.opencontainers.image.source={SOURCE_REPO}"]
         for k, v in urls.items():
             args += ["--build-arg", f"{k}={v}"]
         if pull:
@@ -162,6 +170,75 @@ def build(pull: bool = False, log=print) -> str:
         if p.wait() != 0:
             raise RuntimeError(f"docker build fehlgeschlagen (Code {p.returncode})")
     return want
+
+
+# ------------------------------------------------------------------ finished image from GitHub
+def _registry_host() -> str:
+    return REGISTRY.split("/", 1)[0]
+
+
+def _gh_login(log=print) -> bool:
+    """docker login to ghcr.io with the GitHub CLI's token (needs the read:packages scope)."""
+    gh = shutil.which("gh")
+    if not gh:
+        return False
+    tok = _run([gh, "auth", "token"], timeout=20).stdout.strip()
+    user = _run([gh, "api", "user", "--jq", ".login"], timeout=20).stdout.strip()
+    if not tok or not user:
+        return False
+    r = _run(["docker", "login", _registry_host(), "-u", user, "--password-stdin"], timeout=60, input=tok)
+    if r.returncode != 0:
+        log("docker login " + _registry_host() + ": " + (r.stderr or r.stdout).strip()[-200:])
+    return r.returncode == 0
+
+
+def pull(log=print) -> bool:
+    """Fetch the image the server built for exactly these files. False: not there (yet), or
+    no access; then start() builds here."""
+    want = context_hash()
+    ref = f"{REGISTRY}:{want}"
+    log("Lade das fertige Image vom Server (GitHub, rund 2 GB)")
+    log(f"$ docker pull {ref}")
+    for attempt in (1, 2):
+        p = subprocess.Popen(["docker", "pull", "--platform", "linux/amd64", ref], stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                             **({"creationflags": subprocess.CREATE_NO_WINDOW} if WIN else {}))
+        out = []
+        for line in p.stdout:
+            out.append(line.rstrip())
+            if "Pull complete" in line or "Digest:" in line or "Status:" in line:
+                log(line.rstrip())
+        if p.wait() == 0:
+            break
+        text = "\n".join(out[-5:])
+        denied = re.search(r"denied|unauthorized|authentication required|forbidden", text, re.I)
+        if attempt == 1 and denied and _gh_login(log):
+            continue
+        if denied:
+            log("Kein Zugriff auf " + REGISTRY + ". Einmalig ausführen: gh auth refresh -h github.com -s read:packages")
+        else:
+            log("Fertiges Image nicht gefunden (" + (out[-1] if out else "?") + ")")
+        return False
+    _run(["docker", "tag", ref, IMAGE], timeout=60)
+    if image_hash() != want:
+        log("Geladenes Image passt nicht zu diesen Dateien")
+        return False
+    return True
+
+
+def push(log=print) -> str:
+    """CI: upload the image built for these files (docker login to ghcr.io done before)."""
+    want = context_hash()
+    if image_hash() != want:
+        raise RuntimeError("re-env-gui ist nicht für diese Dateien gebaut: erst build")
+    for tag in (want, "latest"):
+        ref = f"{REGISTRY}:{tag}"
+        for cmd in (["docker", "tag", IMAGE, ref], ["docker", "push", ref]):
+            r = _run(cmd, timeout=1800)
+            if r.returncode != 0:
+                raise RuntimeError(" ".join(cmd[:2]) + ": " + (r.stderr or r.stdout).strip()[-400:])
+        log("hochgeladen: " + ref)
+    return f"{REGISTRY}:{want}"
 
 
 # ------------------------------------------------------------------ paths and mounts
@@ -270,8 +347,9 @@ def start(log=print) -> str:
     if st != "missing":
         _run(["docker", "rm", "-f", NAME], timeout=60)
     if image_hash() != context_hash():
-        log("Image fehlt oder ist veraltet: baue re-env-gui (einmalig 5 bis 15 Minuten)")
-        build(log=log)
+        if os.environ.get("RE_GUI_NO_PULL") or not pull(log):
+            log("Baue re-env-gui hier (einmalig 10 bis 20 Minuten)")
+            build(log=log)
     for port, what in ((MCP_PORT, "Ghidra Live (MCP)"), (VNC_PORT, "Tool-Ansicht")):
         if _port_open(port):
             raise RuntimeError(f"Port {port} ist belegt ({what}): läuft Ghidra Live noch auf dem Rechner? Erst beenden.")
@@ -354,6 +432,10 @@ def main() -> None:
     try:
         if c == "build":
             print(build(pull="--pull" in a))
+        elif c == "pull":
+            sys.exit(0 if pull() else 1)
+        elif c == "push":
+            print(push())
         elif c == "start":
             print(start())
         elif c == "stop":

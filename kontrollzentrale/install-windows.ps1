@@ -20,7 +20,7 @@ if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
 New-Item -ItemType Directory -Force -Path $Root | Out-Null
 # The bridge imports re_start.py from the suite: copy both, so the model list and the
 # start options always match this app.
-Copy-Item (Join-Path $Here '..\control_bridge.py'), (Join-Path $Here '..\re_start.py'), (Join-Path $Here '..\re_gui.py'), (Join-Path $Here '..\workspace.py') $Root -Force
+Copy-Item (Join-Path $Here '..\control_bridge.py'), (Join-Path $Here '..\re_start.py'), (Join-Path $Here '..\re_gui.py'), (Join-Path $Here '..\workspace.py'), (Join-Path $Here '..\requirements.txt'), (Join-Path $Here '..\patch_pyghidra_gui.py') $Root -Force
 # the tool container (Ghidra Live, ImHex, DIE inside the app) is built from this folder
 Remove-Item (Join-Path $Root 'gui-container') -Recurse -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $Here '..\gui-container') (Join-Path $Root 'gui-container') -Recurse -Force

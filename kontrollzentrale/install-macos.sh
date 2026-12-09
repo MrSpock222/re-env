@@ -53,7 +53,7 @@ mkdir -p "$ROOT" "$APP_DIR"
 # The bridge imports re_start.py from the suite: copy both, so the model list and the
 # start options always match this app (otherwise an older ~/re-env/re_start.py still
 # offers e.g. Fable).
-cp "$HERE/../control_bridge.py" "$HERE/../re_start.py" "$HERE/../re_gui.py" "$HERE/../workspace.py" "$ROOT/"
+cp "$HERE/../control_bridge.py" "$HERE/../re_start.py" "$HERE/../re_gui.py" "$HERE/../workspace.py" "$HERE/../requirements.txt" "$HERE/../patch_pyghidra_gui.py" "$ROOT/"
 # the tool container (Ghidra Live, ImHex, DIE inside the app) is built from this folder
 rm -rf "$ROOT/gui-container" && cp -R "$HERE/../gui-container" "$ROOT/gui-container"
 STAMP="$ROOT/versions-kontrollzentrale.txt"
