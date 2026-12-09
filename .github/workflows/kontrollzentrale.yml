@@ -17,8 +17,8 @@ concurrency:
 
 # Where the jobs run: on GitHub's own runners (the repository is public, so they cost
 # nothing, and code from pull requests never runs on a machine of ours). Linux: logic,
-# Python and UI tests, the real app under Xvfb, the Windows build in Docker, the tool
-# container; plus the build and app test on macOS and Windows.
+# Python and UI tests, the real app under Xvfb, the tool container; macOS and Windows:
+# build (DMG/ZIP, NSIS installer) and app test.
 # Self-hosted runners only if the repository variable KZ_RUNNERS=self-hosted is set (setup:
 # kontrollzentrale/ci/setup-runner-linux.sh) - never for a public repository: anyone's pull
 # request could run code on that machine.
@@ -81,9 +81,13 @@ jobs:
         continue-on-error: true
         with: { name: screenshots-linux, path: kontrollzentrale/test-results/, if-no-files-found: ignore }
 
+  # Only with self-hosted runners: on GitHub's Linux runners Wine cannot start in Docker
+  # ("socket: Function not implemented"); there the job "App windows-latest" builds the
+  # installer natively on Windows instead.
   windows-build:
     name: Windows build (Docker, Wine)
-    runs-on: ${{ vars.KZ_RUNNERS != 'self-hosted' && 'ubuntu-latest' || fromJSON('["self-hosted","Linux"]') }}
+    if: vars.KZ_RUNNERS == 'self-hosted'
+    runs-on: [self-hosted, Linux]
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4

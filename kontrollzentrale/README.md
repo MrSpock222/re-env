@@ -165,9 +165,9 @@ Browser preview without Electron: open `src/renderer/index.html?scene=busy&platf
 CI (`.github/workflows/kontrollzentrale.yml`) runs on GitHub's own runners: the repository
 is public, so they cost nothing, and code from pull requests never runs on a machine of
 ours. There: logic, Python and UI tests, the packaged Linux app and the sources started under
-Xvfb with Playwright, the Windows installer built in Docker (`electronuserland/builder:wine`),
-the tool container (built, driven, and after a merge uploaded to ghcr.io), and the build and
-app test on macOS and Windows.
+Xvfb with Playwright, the tool container (built, driven, and after a merge uploaded to
+ghcr.io), and the build and app test on macOS and Windows (the Windows installer is built
+there natively; the Wine build in Docker only runs on self-hosted runners).
 
 Self-hosted runners (until Dec 2026, while the repository was private) are off. Do not use
 them for a public repository: anyone's pull request could run code on that machine. Only for

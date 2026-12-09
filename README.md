@@ -21,7 +21,7 @@ and CTF challenges.
   safely and repair older installs.
 - **Desktop control app and CI:** an Electron app (*Kontrollzentrale*) with unit, Python and
   Playwright UI tests. GitHub Actions runs them on GitHub's runners, starts the real app
-  under Xvfb, builds the Windows version in Docker and the app on macOS and Windows.
+  under Xvfb and builds and starts the app on macOS and Windows.
 
 The same set of analysis tools, reachable by Claude over MCP, in three places:
 
