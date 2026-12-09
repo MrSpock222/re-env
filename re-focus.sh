@@ -21,6 +21,18 @@ case "$1" in --auto|--start) MODE="$1"; shift ;; esac
 TARGET="$1"; FILE="${2:-}"
 
 [ "$(uname)" = Darwin ] || { echo "focus: macOS only"; exit 0; }
+# While the Kontrollzentrale app runs it touches $ROOT/kz-embed and shows the tool windows
+# itself (live capture): then tools still open and follow Claude, but stay behind the app
+# (open -g, no raising). RE_ENV_FORCE_FRONT=1 (the app's "open window" button) raises anyway.
+EMBED=0
+if [ -e "$ROOT/kz-embed" ] && [ "${RE_ENV_FORCE_FRONT:-}" != 1 ] \
+   && [ $(( $(date +%s) - $(stat -f %m "$ROOT/kz-embed" 2>/dev/null || echo 0) )) -lt 90 ]; then
+  EMBED=1
+fi
+focus_event() {  # tool -> one line for the Kontrollzentrale's live view
+  mkdir -p "$ROOT/logs"
+  printf '{"t": %s, "tool": "%s"}\n' "$(date +%s)" "$1" >> "$ROOT/logs/focus.jsonl"
+}
 if [ "$MODE" = --auto ]; then
   [ -e "$ROOT/focus-off" ] && exit 0
   # The hook passes the tool call as JSON on stdin. show_window raises its own target.
@@ -42,7 +54,8 @@ app_path() {  # name of the .app -> first install found
 open_app() {  # app-name binary-name
   local app; app="$(app_path "$1")" || { echo "$1 is not installed"; return; }
   if [ "$MODE" = --auto ] && ! pgrep -f "$app/Contents/MacOS/" >/dev/null; then return; fi
-  if [ -n "$FILE" ]; then open -a "$app" "$FILE" 2>/dev/null; else open -a "$app" 2>/dev/null; fi && {
+  local bg=""; [ "$EMBED" = 1 ] && bg="-g"
+  if [ -n "$FILE" ]; then open $bg -a "$app" "$FILE" 2>/dev/null; else open $bg -a "$app" 2>/dev/null; fi && {
     echo "$1 in front${FILE:+ with $FILE}"; return; }
   # LaunchServices refused the bundle: start the binary directly and raise it by pid.
   local pid; pid="$(pgrep -f "$app/Contents/MacOS/$2" | head -1)"
@@ -50,6 +63,7 @@ open_app() {  # app-name binary-name
     nohup "$app/Contents/MacOS/$2" ${FILE:+"$FILE"} >/dev/null 2>&1 &
     pid=$!; sleep 1
   fi
+  [ "$EMBED" = 1 ] && { echo "$1 started, shown in the Kontrollzentrale"; return; }
   front_pid "$pid"; echo "$1 in front (started directly)"
 }
 
@@ -65,11 +79,14 @@ case "$TARGET" in
       fi
       exit 0
     fi
+    focus_event ghidra
+    [ "$EMBED" = 1 ] && { echo "Ghidra Live is shown in the Kontrollzentrale"; exit 0; }
     # The Ghidra window belongs to the pyghidra-mcp process (JVM in-process) or a child.
     for p in "$pid" $(pgrep -P "$pid"); do front_pid "$p" && { echo "Ghidra Live in front"; exit 0; }; done
     echo "could not raise Ghidra (allow the terminal to control System Events in System Settings > Privacy & Security > Automation)"
     ;;
   log)
+    [ "$EMBED" = 1 ] && { echo "the RE log is shown in the Kontrollzentrale"; exit 0; }
     # The launcher writes its tty to $ROOT/.log-tty and sets the window title.
     TTY="$(cat "$ROOT/.log-tty" 2>/dev/null)"
     r="$(osascript - "$TTY" <<'EOF' 2>/dev/null

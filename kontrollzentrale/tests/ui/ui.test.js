@@ -1,0 +1,157 @@
+// The page in a plain Chromium with the stand-in API (src/renderer/mock.js): layout, form,
+// drag & drop, terminals and monitor, at several window sizes. Screenshots go to
+// test-results/ (the CI uploads them).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { chromium } = require('playwright');
+
+const PAGE = 'file://' + path.resolve(__dirname, '../../src/renderer/index.html').replace(/\\/g, '/');
+const OUT = path.resolve(__dirname, '../../test-results');
+fs.mkdirSync(OUT, { recursive: true });
+
+let browser;
+test.before(async () => {
+  const exe = process.env.PW_CHROMIUM || (fs.existsSync('/opt/pw-browsers/chromium') ? undefined : undefined);
+  browser = await chromium.launch(exe ? { executablePath: exe } : {});
+});
+test.after(async () => browser && browser.close());
+
+async function open(query = 'scene=busy', size = { width: 1600, height: 960 }) {
+  const page = await browser.newPage({ viewport: size });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await page.goto(`${PAGE}?${query}`);
+  await page.waitForTimeout(1200);
+  return { page, errors };
+}
+
+test('busy run: status, task, agents, monitor and terminals', async () => {
+  const { page, errors } = await open('scene=busy&platform=macos');
+  assert.match(await page.textContent('#taskLabel'), /#6\s+spool/);
+  assert.equal(await page.locator('#suiteList li').count(), 5);
+  assert.equal(await page.locator('#agentList .agent .state-dot.running').count(), 3);
+  assert.ok(await page.locator('#stage.live').count(), 'the monitor shows the live tally');
+  assert.match(await page.textContent('#caption'), /LIVE.*CodeBrowser.*check_beta_token/);
+  assert.ok((await page.locator('#term .ln').count()) >= 9, 'agent lines in the terminal');
+  await page.click('#termTabs button:has-text("RE-Protokoll")');
+  assert.ok(await page.locator('#term .ln.note').count() >= 2, 'notes are highlighted');
+  await page.fill('#termFilter', 'hexdump');
+  const visible = await page.locator('#term .ln:not(.hidden)').count();
+  assert.ok(visible >= 1 && visible < 6, `filter keeps the matching lines (${visible})`);
+  assert.equal(await page.locator('#blkApprovals:not([hidden]) .approval').count(), 1);
+  await page.screenshot({ path: path.join(OUT, 'busy-macos.png') });
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('windows layout shows the sandbox', async () => {
+  const { page, errors } = await open('scene=busy&platform=windows');
+  assert.match(await page.textContent('#suiteList'), /Sandbox/);
+  assert.match(await page.textContent('#statusbar'), /Sandbox offline/);
+  await page.screenshot({ path: path.join(OUT, 'busy-windows.png') });
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('suite down: the console says what to do', async () => {
+  const { page, errors } = await open('scene=down');
+  assert.ok(await page.isVisible('#consoleDown'));
+  assert.match(await page.textContent('#downTitle'), /ARTEX läuft nicht/);
+  assert.match(await page.textContent('#stageEmpty'), /Kein Tool-Fenster offen/);
+  assert.doesNotMatch(await page.textContent('#stageEmpty'), /null|undefined/);
+  await page.screenshot({ path: path.join(OUT, 'down.png') });
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('new analysis: file, folder, links, authorization and blocked hosts', async () => {
+  const { page, errors } = await open('scene=busy');
+  await page.click('#btnNew');
+  assert.ok(await page.isVisible('#newDlg'));
+  assert.ok(await page.isDisabled('#btnStart'), 'nothing to start yet');
+  await page.click('#btnPickFiles');
+  await page.waitForSelector('.target .tmeta:has-text("sha256")');
+  assert.ok(await page.isEnabled('#btnStart'));
+  assert.match(await page.textContent('#summary'), /statisch.*Opus 5\.5/);
+  await page.waitForSelector('#fsHistory:not([hidden])');
+  assert.match(await page.textContent('#historyList'), /#5/);
+  await page.click('#segMode button:has-text("Auto")');
+  await page.check('#own');
+  assert.ok(await page.isVisible('#ownNet'), 'server options for own program in auto mode');
+  await page.fill('#linkInput', 'example.com');
+  await page.click('#btnAddLink');
+  assert.ok(await page.isVisible('#fsWeb'));
+  assert.ok(await page.isDisabled('#btnStart'), 'a website needs the confirmation');
+  await page.check('#authorized');
+  assert.ok(await page.isEnabled('#btnStart'));
+  assert.match(await page.textContent('#btnStart'), /2 Analysen starten/);
+  await page.fill('#linkInput', 'https://www.instagram.com/someone');
+  await page.click('#btnAddLink');
+  assert.ok(await page.isDisabled('#btnStart'), 'a blocked host stops the start');
+  assert.match(await page.textContent('.target.bad'), /gesperrt/);
+  await page.click('.target.bad .icon-btn');
+  await page.fill('#linkInput', 'https://downloads.example.com/tool-1.2.exe');
+  await page.click('#btnAddLink');
+  assert.ok(await page.locator('.target button:has-text("Herunterladen")').count(), 'a link to a file can be downloaded');
+  await page.screenshot({ path: path.join(OUT, 'new-analysis.png') });
+  await page.click('.target:has-text("tool-1.2.exe") .icon-btn[aria-label*="entfernen"]');
+  await page.click('#btnStart');
+  await page.waitForSelector('#newDlg:not([open])', { state: 'attached' });
+  assert.match(await page.textContent('.toasts'), /Analysen gestartet/);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('drag and drop of files and a folder opens the form with them', async () => {
+  const { page, errors } = await open('scene=busy');
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(['MZ'], 'spool.exe'));
+    dt.items.add(new File(['MZ'], 'WebView2Loader.dll'));
+    window.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt, bubbles: true }));
+  });
+  assert.ok(await page.isVisible('#drop'), 'drop overlay');
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(['MZ'], 'spool.exe'));
+    dt.items.add(new File(['MZ'], 'WebView2Loader.dll'));
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  });
+  await page.waitForSelector('#newDlg[open]');
+  await page.waitForFunction(() => document.querySelectorAll('#targetList .target').length === 2
+    && [...document.querySelectorAll('#targetList .target .kind')].every((k) => k.textContent === 'Datei'));
+  assert.ok(await page.isVisible('#grouping'), 'two files: together or each');
+  assert.match(await page.textContent('#summary'), /mit 1 weiteren Datei/);
+  await page.check('input[name=grouping][value=each]');
+  assert.match(await page.textContent('#btnStart'), /2 Analysen starten/);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('splitters resize the panes and the layout holds from 1080 to 2560 px', async () => {
+  const { page, errors } = await open('scene=busy');
+  const before = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--left'));
+  const box = await page.locator('.split[data-split=left]').boundingBox();
+  await page.mouse.move(box.x + 2, box.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 80, box.y + 200, { steps: 4 });
+  await page.mouse.up();
+  const after = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--left'));
+  assert.notEqual(before.trim(), after.trim());
+  for (const [w, hgt] of [[1080, 680], [1366, 768], [1920, 1080], [2560, 1440]]) {
+    await page.setViewportSize({ width: w, height: hgt });
+    await page.waitForTimeout(150);
+    const over = await page.evaluate(() => Math.max(document.documentElement.scrollWidth,
+      document.querySelector('#right').getBoundingClientRect().right, document.querySelector('.topbar').scrollWidth) - window.innerWidth);
+    assert.ok(over <= 1, `everything fits at ${w} px (${over} px too wide)`);
+    const term = await page.locator('#term').boundingBox();
+    const stage = await page.locator('#stage').boundingBox();
+    assert.ok(term.height > 80 && stage.height > 120, `monitor and terminal keep room at ${w}x${hgt}`);
+    await page.screenshot({ path: path.join(OUT, `size-${w}.png`) });
+  }
+  assert.deepEqual(errors, []);
+  await page.close();
+});

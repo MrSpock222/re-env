@@ -1,0 +1,91 @@
+name: Kontrollzentrale
+
+on:
+  push:
+    branches: [main]
+    paths: ['kontrollzentrale/**', 'control_bridge.py', 're_start.py', 'workspace.py', 're-focus.sh', 'ghidra_follow.py', '.github/workflows/kontrollzentrale.yml']
+  pull_request:
+    paths: ['kontrollzentrale/**', 'control_bridge.py', 're_start.py', 'workspace.py', 're-focus.sh', 'ghidra_follow.py', '.github/workflows/kontrollzentrale.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ui:
+    name: Logic and UI tests (Linux)
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: kontrollzentrale } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: kontrollzentrale/package-lock.json }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.13' }
+      - run: npm ci --no-audit --no-fund
+        env: { ELECTRON_SKIP_BINARY_DOWNLOAD: '1' }
+      - run: npm test
+      - run: python -m unittest discover tests/python -v
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:ui
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screenshots-ui, path: kontrollzentrale/test-results/, if-no-files-found: ignore }
+
+  app:
+    name: App ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, dist: '--mac --arm64 --x64', app: 'dist/mac-arm64/Kontrollzentrale.app/Contents/MacOS/Kontrollzentrale' }
+          - { os: windows-latest, dist: '--win', app: 'dist/win-unpacked/Kontrollzentrale.exe' }
+    runs-on: ${{ matrix.os }}
+    defaults: { run: { working-directory: kontrollzentrale, shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: kontrollzentrale/package-lock.json }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.13' }
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: python -m unittest discover tests/python -v
+      - name: re-focus.sh keeps tools behind the app (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          R="$(mktemp -d)"; touch "$R/kz-embed"
+          out="$(echo '{}' | RE_ENV_HOME="$R" bash ../re-focus.sh --auto log)"
+          echo "$out"; [ "$out" = "the RE log is shown in the Kontrollzentrale" ]
+          rm "$R/kz-embed"; touch -t 202001010000 "$R/kz-embed"   # stale mark: tools come to the front again
+          grep -q 'lt 90' ../re-focus.sh
+      - name: Build
+        run: npx electron-builder ${{ matrix.dist }} --publish never
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false', CSC_FOR_PULL_REQUEST: 'true' }
+      - name: Signature (macOS, ad hoc)
+        if: runner.os == 'macOS'
+        run: |
+          codesign --verify --deep --strict --verbose=2 dist/mac-arm64/Kontrollzentrale.app
+          codesign -dv dist/mac-arm64/Kontrollzentrale.app 2>&1 | grep -E 'Signature|Identifier|TeamIdentifier'
+          ls -la dist
+      - name: Packaged app starts (Electron test)
+        run: npm run test:electron
+        env: { KZ_APP: '${{ matrix.app }}' }
+      - name: Sources start (Electron test)
+        run: npm run test:electron
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'screenshots-${{ runner.os }}', path: kontrollzentrale/test-results/, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kontrollzentrale-${{ runner.os }}
+          path: |
+            kontrollzentrale/dist/*.dmg
+            kontrollzentrale/dist/*.zip
+            kontrollzentrale/dist/*.exe
+          if-no-files-found: error
+          retention-days: 30

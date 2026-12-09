@@ -136,7 +136,7 @@ function Install-Portable([string]$Name, [string]$Check, [string]$Repo, [string]
 
 New-Item -ItemType Directory -Force -Path $Root | Out-Null
 Read-Versions
-Copy-Item (Join-Path $Here 're_mcp.py'), (Join-Path $Here 'mcp_check.py'), (Join-Path $Here 'requirements.txt'), (Join-Path $Here 'skill-manifest.txt'), (Join-Path $Here 'workspace.py'), (Join-Path $Here 'workspace-agent.ps1'), (Join-Path $Here 'patch_pyghidra_gui.py'), (Join-Path $Here 're_start.py'), (Join-Path $Here 'ghidra_follow.py') $Root -Force
+Copy-Item (Join-Path $Here 're_mcp.py'), (Join-Path $Here 'mcp_check.py'), (Join-Path $Here 'requirements.txt'), (Join-Path $Here 'skill-manifest.txt'), (Join-Path $Here 'workspace.py'), (Join-Path $Here 'workspace-agent.ps1'), (Join-Path $Here 'patch_pyghidra_gui.py'), (Join-Path $Here 're_start.py'), (Join-Path $Here 'ghidra_follow.py'), (Join-Path $Here 'control_bridge.py') $Root -Force
 
 # --- uv (Python manager) ------------------------------------------------------
 # winget does not always put uv on the PATH of other processes (a scheduled task found none),
@@ -411,6 +411,17 @@ $hookOk = $LASTEXITCODE -eq 0
 $ErrorActionPreference = 'Stop'
 if ($hookOk) { Say "workspace hook -> $Settings (turn off: create $Root\focus-off)" }
 else { Warn "workspace hook skipped: $Settings is not valid JSON" }
+
+# --- Kontrollzentrale: the desktop app around the whole suite ------------------------------
+# Built on this PC into %LOCALAPPDATA%\Programs\Kontrollzentrale, shortcuts on the desktop and in
+# the Start menu. Rebuilt only when its sources changed (stamp $Root\versions-kontrollzentrale.txt).
+if (-not $SkipGui) {
+  $ErrorActionPreference = 'Continue'
+  $env:RE_ENV_HOME = $Root
+  & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Here 'kontrollzentrale\install-windows.ps1')
+  if ($LASTEXITCODE -ne 0) { Warn 'Kontrollzentrale not built (see above)' }
+  $ErrorActionPreference = 'Stop'
+}
 
 # --- Global Claude Code instructions: every project knows this environment ----------------
 # claude_md.py writes claude-global.md into ~/.claude/CLAUDE.md between re-env markers (the

@@ -1,0 +1,91 @@
+{
+  "name": "kontrollzentrale",
+  "productName": "Kontrollzentrale",
+  "version": "1.0.0",
+  "description": "re-env Kontrollzentrale: one window for ARTEX, the live logs, the analysis tools and the suite status",
+  "main": "src/main.js",
+  "private": true,
+  "license": "UNLICENSED",
+  "author": "re-env",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"tests/unit/*.test.js\"",
+    "test:ui": "node --test \"tests/ui/*.test.js\"",
+    "test:electron": "node --test \"tests/electron/*.test.js\"",
+    "dist:mac": "electron-builder --mac --publish never",
+    "dist:win": "electron-builder --win --publish never",
+    "app:mac": "electron-builder --mac dir --publish never",
+    "app:win": "electron-builder --win dir --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.6.2",
+    "electron-builder": "26.18.0",
+    "playwright": "1.65.2"
+  },
+  "build": {
+    "appId": "dev.re-env.kontrollzentrale",
+    "productName": "Kontrollzentrale",
+    "copyright": "re-env",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "package.json",
+      "!src/renderer/mock.js.map"
+    ],
+    "extraResources": [
+      {
+        "from": "../control_bridge.py",
+        "to": "control_bridge.py"
+      }
+    ],
+    "asar": true,
+    "mac": {
+      "target": [
+        {
+          "target": "dmg"
+        },
+        {
+          "target": "zip"
+        }
+      ],
+      "category": "public.app-category.developer-tools",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "extendInfo": {
+        "NSScreenCaptureUsageDescription": "Die Kontrollzentrale zeigt die Fenster von Ghidra, ImHex und Detect It Easy live im Tool-Monitor."
+      }
+    },
+    "dmg": {
+      "title": "Kontrollzentrale"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": true
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Kontrollzentrale"
+    }
+  }
+}

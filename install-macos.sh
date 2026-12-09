@@ -118,7 +118,7 @@ if ! command -v brew >/dev/null; then
   exit 1
 fi
 mkdir -p "$ROOT" "$ROOT/apps" "$ROOT/ghidra-projects" "$ROOT/ghidra-live"
-cp "$HERE/re_mcp.py" "$HERE/ghidra_mcp.py" "$HERE/mcp_check.py" "$HERE/re-focus.sh" "$HERE/workspace.py" "$HERE/patch_pyghidra_gui.py" "$HERE/re_start.py" "$HERE/ghidra_follow.py" "$HERE/requirements.txt" "$ROOT/"
+cp "$HERE/re_mcp.py" "$HERE/ghidra_mcp.py" "$HERE/mcp_check.py" "$HERE/re-focus.sh" "$HERE/workspace.py" "$HERE/patch_pyghidra_gui.py" "$HERE/re_start.py" "$HERE/ghidra_follow.py" "$HERE/control_bridge.py" "$HERE/requirements.txt" "$ROOT/"
 chmod +x "$ROOT/re-focus.sh"
 
 say "Homebrew packages"
@@ -387,6 +387,13 @@ then
   say "focus hooks -> $SETTINGS (turn off: touch $ROOT/focus-off)"
 else
   warn "focus hooks skipped: $SETTINGS is not valid JSON"
+fi
+
+# --- Kontrollzentrale: the desktop app around the whole suite ------------------------------
+# Built on this Mac (no quarantine flag, no Gatekeeper dialog) into ~/Applications, link on the
+# desktop. Rebuilt only when its sources changed (stamp ~/re-env/versions-kontrollzentrale.txt).
+if [ "$GUI" = 1 ]; then
+  RE_ENV_HOME="$ROOT" bash "$HERE/kontrollzentrale/install-macos.sh" || warn "Kontrollzentrale not built (see above)"
 fi
 
 # --- Global Claude Code instructions: every project knows this environment ----------------

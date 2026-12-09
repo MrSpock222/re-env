@@ -1,0 +1,127 @@
+# Kontrollzentrale
+
+One window for the whole reverse-engineering suite, on Windows and macOS. It replaces the
+RE Start console as the place you work from; RE Start itself stays and does the work
+underneath.
+
+```
+┌ Kontrollzentrale ─ host ─ [#6 spool-0.2.3 … ▾] ───────────── Suite prüfen  Neue Analyse ⚙ ┐
+│ Suite        │ ‹ › ⟳ Übersicht Lauf Findings Freigaben Agenten │ Tool-Monitor  Auto Ghidra … │
+│ Aktueller    │                                                 │ ┌─────────────────────────┐ │
+│  Lauf        │            ARTEX console (embedded)             │ │ live window of the tool │ │
+│ Gerade       │                                                 │ │ an agent works in       │ │
+│ Agenten      │                                                 │ └─────────────────────────┘ │
+│ Freigaben    │                                                 │ Agenten RE-Protokoll …      │
+│ Findings     │                                                 │ live terminal               │
+└──────────────┴─────────────────────────────────────────────────┴─────────────────────────────┘
+```
+
+All three columns and the monitor/terminal split can be dragged (double-click resets);
+the window can be moved and resized and everything follows. Sizes are remembered.
+
+## Install and start
+
+Built on the machine itself by the re-env installers (so macOS sets no quarantine flag and
+opens it without the Gatekeeper dialog). Needs Node.js; the scripts install it if missing
+(Homebrew / winget).
+
+| | macOS | Windows |
+|---|---|---|
+| Install / update | `bash kontrollzentrale/install-macos.sh` (also run by `install-macos.sh`) | `powershell -ExecutionPolicy Bypass -File kontrollzentrale\install-windows.ps1` (also run by `install-windows.ps1`) |
+| Installed to | `~/Applications/Kontrollzentrale.app`, link on the desktop | `%LOCALAPPDATA%\Programs\Kontrollzentrale`, shortcuts on the desktop and in the Start menu |
+| Start | double-click **Kontrollzentrale** | double-click **Kontrollzentrale** |
+
+The scripts rebuild only when the app's sources changed (stamp
+`~/re-env/versions-kontrollzentrale.txt`); `--force` / `-Force` rebuilds anyway, `--open` /
+`-Open` starts it afterwards. The nightly update runs the installer, so a merged change is
+built the next morning (an open app is closed for that).
+
+Ready-made builds: every CI run of the workflow **Kontrollzentrale** uploads
+`Kontrollzentrale-macOS` (DMG and ZIP for Apple Silicon and Intel, ad hoc signed) and
+`Kontrollzentrale-Windows` (installer and ZIP). Downloaded, macOS quarantines the app: open it
+once with right-click, Open (or System Settings, Privacy & Security, "Open Anyway"), or
+`xattr -dr com.apple.quarantine /Applications/Kontrollzentrale.app`.
+
+**macOS, first start:** the tool monitor needs **Screen Recording** (System Settings, Privacy &
+Security). macOS asks the first time; allow it and start the app again. A rebuilt app is a
+new app for macOS (ad hoc signature), so after an update that rebuilt it, allow it again.
+
+## What it does
+
+- **At start** it checks the suite and starts what is missing, like RE Start: Docker, ARTEX,
+  the Claude launcher, re-tools (self-test), Ghidra Live, on Windows the workspace sandbox.
+  "Suite prüfen" does it again. The RE-Protokoll window is not opened: its log is in the app.
+- **Neue Analyse** or drag & drop anywhere in the window: files, several files, a folder
+  (its files, programs first; up to 150), links. The form has every RE Start question:
+  goal, mode (static, dynamic, auto; websites passive, active, auto), model, effort, own
+  program (trusted list, its own servers, automatic approval of uncritical servers), earlier
+  runs of the same program (shown, reuse on or off), website authorization (required) and
+  extra scope. Several files: one analysis with a main file and the others next to it in
+  the task folder, or one analysis per file. A link to a file (`.exe`, `.dmg`, `.zip`, …)
+  can be downloaded to `~/re-env/downloads/<date>/` and analysed as a file; it is never run.
+  Meta/Instagram hosts are refused, as in RE Start.
+- Each analysis runs `re_start.py` with the same options (`--no-browser`, and
+  `--no-preflight` when the suite was checked in the last 20 minutes). Its output is in the
+  terminal **Analysen**, and it keeps watching the task (restarts what falls over) while the
+  app is open. The console jumps to the new task as soon as ARTEX created it.
+- **ARTEX console** in the middle: the real console in an embedded browser view (its login is
+  kept in the app). Only ARTEX's own address loads there; other links open in your default
+  browser. "Im Browser" opens the current page there.
+- **Tool monitor**: live picture of Ghidra Live, ImHex and Detect It Easy (macOS) or Ghidra
+  Live and the Windows Sandbox window with DIE, ImHex, x64dbg, Procmon (Windows). "Automatisch"
+  follows the tool an agent uses: an amber frame and "LIVE" mark it, with the function,
+  address or selected bytes. A tool can be pinned with its button or thumbnail. **Fenster
+  öffnen** (or double-click the picture) brings the real window to the front to work in it.
+- **Terminals**: Agenten (every planner and worker run live: tool calls, results, text;
+  click an agent in the sidebar to see only its run), RE-Protokoll, Analysen, Launcher,
+  Ghidra (follow log). Filter field, auto-scroll, "Neue Zeilen" when you scrolled up.
+- **Sidebar**: suite status, current run (status, goals, findings by severity, folder, mark
+  done), "Gerade" (the newest agent actions and notes), agents at work, approvals waiting for
+  you (button to the console's approvals page), findings (click opens it in the console).
+
+While the app runs, tools are not pulled in front of it: the hooks (`workspace.py`,
+`re-focus.sh`) see `~/re-env/kz-embed` (rewritten every 20 s, removed on quit) and open the
+tools behind the app; the monitor shows them. Settings: "Im Tool-Monitor zeigen" off brings
+back the old behaviour.
+
+**ARTEX on another computer** (settings): address and console password of that ARTEX. ARTEX
+listens on 127.0.0.1 only, so use an SSH tunnel (`ssh -N -L 8788:127.0.0.1:8787 user@pc`,
+address `http://127.0.0.1:8788`). Then the app shows that console, its status, runs and
+findings; analyses are started on the computer where ARTEX runs.
+
+## How it is built
+
+| File | Role |
+|---|---|
+| `src/main.js` | window, webview guard, IPC, starts the bridge, log tails, analyses, window capture, downloads |
+| `src/bridge.js` + `../control_bridge.py` | JSON lines to Python: status, preflight, tasks, task, history, inspect, complete, show, profiles. Uses `re_start.py`'s own functions |
+| `src/tails.js` | follows `claude-live.log`, the launcher and follow logs, `logs/focus.jsonl` and `artex-claude/runs/*/stream.jsonl` + `run.json` |
+| `src/jobs.js` | form → `re_start.py` command lines (every rule stays in `re_start.py`) |
+| `src/windows.js` | which captured window is which tool |
+| `src/renderer/` | the page (plain JS/CSS, IBM Plex fonts under OFL), `mock.js` = stand-in API for the browser preview and UI tests |
+
+Data the app reads, all under `~/re-env`: `claude-live.log`, `logs/artex-claude-launcher.log`,
+`logs/ghidra-follow.log`, `logs/focus.jsonl` (written by `workspace.py`, `re-focus.sh`,
+`ghidra_follow.py`), `artex-claude/runs/<run>/` (artex-claude launcher), and ARTEX's API
+through the bridge (password from `artex/.claude-mcp`, never shown). App settings:
+`settings.json` in the app's user data folder (remote password encrypted with the OS keychain).
+
+## Develop and test
+
+```bash
+cd kontrollzentrale
+npm ci
+npm start                  # the app from the sources (uses ~/re-env)
+npm test                   # logic (Node)
+python -m unittest discover tests/python   # suite side (bridge, re_start --with, embed/focus)
+npm run test:ui            # the page in Chromium with mock.js, 1080-2560 px, screenshots in test-results/
+npm run test:electron      # the real app against a stand-in ~/re-env (KZ_APP=<binary> for a packaged one)
+```
+
+Browser preview without Electron: open `src/renderer/index.html?scene=busy&platform=windows`
+(`scene=empty|down`, `platform=macos|windows`).
+
+CI (`.github/workflows/kontrollzentrale.yml`): logic, Python and UI tests on Linux; on macOS
+and Windows the tests, the build and the packaged app started with Playwright. What CI cannot
+show: the capture of real tool windows (runners have none, and macOS needs the permission),
+the embedded console against a running ARTEX, and Windows Sandbox.
