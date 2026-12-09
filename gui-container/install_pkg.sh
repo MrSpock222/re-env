@@ -14,7 +14,9 @@ case "$name" in
     (cd /tmp && "/tmp/$name" --appimage-extract >/dev/null)
     rm -rf "/opt/$bin" && mv /tmp/squashfs-root "/opt/$bin"
     chmod -R a+rX "/opt/$bin"   # unpacked as 0700: the container runs as your user id, not root
-    ln -sf "/opt/$bin/AppRun" "/usr/local/bin/$bin" ;;
+    # a small launcher, not a symlink: AppRun finds its hooks next to its own path ($0)
+    printf '#!/bin/sh\nexec /opt/%s/AppRun "$@"\n' "$bin" > "/usr/local/bin/$bin"
+    chmod 755 "/usr/local/bin/$bin" ;;
   *) echo "unknown package $name"; exit 1 ;;
 esac
 rm -f "/tmp/$name"
