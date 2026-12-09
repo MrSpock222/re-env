@@ -60,7 +60,7 @@ What it makes sure of, in this order (Windows and macOS):
   2. ARTEX answers on http://127.0.0.1:8787 (starts its compose stack if needed)
   3. the artex-claude launcher runs (the program that hands ARTEX runs to Claude Code)
   4. re-tools works (MCP self-test: DIE, capa, FLOSS, YARA, radare2, ...)
-  5. Ghidra Live is up (starts it from its desktop launcher)
+  5. Ghidra Live is up (the tool container's when its image exists, else the desktop launcher)
   6. the workspace window is open (Windows Sandbox on the right; Windows only)
   7. the live log window of re-tools is open
 
@@ -292,14 +292,40 @@ def ensure_retools() -> str:
     return "ok" if r.returncode == 0 else "self-test failed: " + (r.stdout + r.stderr).strip()[-300:]
 
 
+def _gui_container():
+    """re_gui.py when the tool container is set up here (its image exists), else None."""
+    for d in (Path(__file__).resolve().parent, ROOT):
+        if (d / "re_gui.py").is_file() and str(d) not in sys.path:
+            sys.path.insert(0, str(d))
+    try:
+        import re_gui  # noqa: PLC0415
+        return re_gui if docker_up() and re_gui.image_hash() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def ensure_ghidra() -> str:
     if http_up(GHIDRA_URL):
         return "ok"
+    # Ghidra Live from the tool container when it is set up: the host's Ghidra Live would
+    # take its port (8765) and the container could not start any more
+    g = _gui_container()
+    note = ""
+    if g:
+        try:
+            g.start(log=say)
+            if wait(lambda: http_up(GHIDRA_URL), 180, 3):
+                return "started (tool container)"
+            note = "tool container: Ghidra Live did not come up within 3 min; "
+        except Exception as e:  # noqa: BLE001
+            note = f"tool container: {e}; "
+        if http_up(GHIDRA_URL):
+            return note + "ok"
     launcher = DESKTOP / ("Ghidra Live (Claude).cmd" if WIN else "Ghidra Live (Claude).command")
     if not launcher.is_file():
         return f"{launcher} missing (run the re-env installer)"
     open_file(launcher)
-    return "started" if wait(lambda: http_up(GHIDRA_URL), 180, 3) else "did not come up within 3 min"
+    return note + ("started" if wait(lambda: http_up(GHIDRA_URL), 180, 3) else "did not come up within 3 min")
 
 
 def workspace(*args: str, timeout: int = 400) -> str:
