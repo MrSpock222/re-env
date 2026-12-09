@@ -181,6 +181,19 @@ repairs an older install (app registration, MCP entries that changed).
   `-3`, ... instead of failing with "Unable to lock project". Check for leftovers with
   `pgrep -fl pyghidra-mcp`.
 
+## Kontrollzentrale (the app)
+
+**Kontrollzentrale** on the desktop (Windows and macOS) is one window for everything below:
+drag files, folders or links into it, answer the RE Start questions in a form, and watch the
+ARTEX console (embedded in the middle), the tools (live picture of Ghidra Live, ImHex, Detect
+It Easy, the Windows Sandbox, with the one an agent works in marked), the live terminals
+(agent runs, RE-Protokoll, analyses, launcher) and the status of the suite, the run, its
+agents, approvals and findings. It checks and starts the suite when it opens and starts
+analyses through `re_start.py`, so every rule below applies unchanged. The installers build
+it on the machine (`kontrollzentrale/install-macos.sh`, `kontrollzentrale\install-windows.ps1`).
+macOS asks once for Screen Recording (for the live picture). Details, build and tests:
+[kontrollzentrale/README.md](kontrollzentrale/README.md).
+
 ## Live mode
 
 1. Double-click **Ghidra Live (Claude)** on the desktop. Ghidra opens with the project
