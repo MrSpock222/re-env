@@ -17,4 +17,11 @@ case "$name" in
   *) echo "unknown package $name"; exit 1 ;;
 esac
 rm -f "/tmp/$name"
-command -v "$bin" || ls /usr/bin | grep -i "$bin" || true
+exe="$(command -v "$bin" || true)"
+echo "installed: ${exe:-$bin not on PATH}"
+# a library the package forgot shows up here, not only when the tool fails to start
+if [ -n "$exe" ] && file -L "$exe" | grep -q ELF; then
+  missing="$(ldd "$(readlink -f "$exe")" | grep 'not found' || true)"
+  [ -n "$missing" ] && echo "MISSING LIBRARIES for $bin:" && echo "$missing"
+fi
+true

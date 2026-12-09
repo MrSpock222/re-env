@@ -34,7 +34,9 @@ RUN test -n "$GHIDRA_URL" \
  && mv /opt/ghidra_*_PUBLIC /opt/ghidra
 
 ARG IMHEX_URL
-RUN bash /opt/re-gui/install_pkg.sh "$IMHEX_URL" imhex
+# the ImHex package does not name libcurl-gnutls among its dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends libcurl3t64-gnutls \
+ && bash /opt/re-gui/install_pkg.sh "$IMHEX_URL" imhex
 ARG DIE_URL
 RUN bash /opt/re-gui/install_pkg.sh "$DIE_URL" die
 

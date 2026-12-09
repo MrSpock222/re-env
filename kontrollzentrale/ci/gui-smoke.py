@@ -36,6 +36,7 @@ def free_port() -> int:
     return p
 
 
+REAL_HOME = str(Path.home())   # Playwright's browsers live there
 TMP = Path(tempfile.mkdtemp(prefix="kz-gui-ci-"))
 HOME = TMP / "home"
 (HOME / "samples").mkdir(parents=True)
@@ -117,7 +118,7 @@ class Mcp:
 def shot(name: str) -> None:
     js = HERE / "gui-shot.js"
     r = subprocess.run(["node", str(js), re_gui.URL, str(OUT / f"gui-{name}.png")], cwd=HERE.parent,
-                       capture_output=True, text=True, timeout=120)
+                       capture_output=True, text=True, timeout=120, env={**os.environ, "HOME": REAL_HOME})
     print(f"screenshot {name}: {(r.stdout or r.stderr).strip()[-300:]}")
 
 
