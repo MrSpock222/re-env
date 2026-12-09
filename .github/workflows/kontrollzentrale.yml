@@ -3,9 +3,9 @@ name: Kontrollzentrale
 on:
   push:
     branches: [main]
-    paths: ['kontrollzentrale/**', 'control_bridge.py', 're_start.py', 'workspace.py', 're-focus.sh', 'ghidra_follow.py', '.github/workflows/kontrollzentrale.yml']
+    paths: ['kontrollzentrale/**', 'control_bridge.py', 're_start.py', 'workspace.py', 're-focus.sh', 'ghidra_follow.py', 're_gui.py', 'gui-container/**', 'requirements.txt', 'patch_pyghidra_gui.py', '.github/workflows/kontrollzentrale.yml']
   pull_request:
-    paths: ['kontrollzentrale/**', 'control_bridge.py', 're_start.py', 'workspace.py', 're-focus.sh', 'ghidra_follow.py', '.github/workflows/kontrollzentrale.yml']
+    paths: ['kontrollzentrale/**', 'control_bridge.py', 're_start.py', 'workspace.py', 're-focus.sh', 'ghidra_follow.py', 're_gui.py', 'gui-container/**', 'requirements.txt', 'patch_pyghidra_gui.py', '.github/workflows/kontrollzentrale.yml']
   workflow_dispatch:
 
 permissions:
@@ -108,6 +108,30 @@ jobs:
         if: env.KZ_WIN_OUT != ''
         continue-on-error: true
         with: { name: Kontrollzentrale-Windows, path: '${{ env.KZ_WIN_OUT }}/*', retention-days: 14 }
+
+  gui-container:
+    name: Tool container (Docker, Ghidra Live, ImHex, DIE)
+    runs-on: ${{ vars.KZ_RUNNERS == 'github' && 'ubuntu-latest' || fromJSON('["self-hosted","Linux"]') }}
+    timeout-minutes: 60
+    defaults: { run: { working-directory: kontrollzentrale, shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: kontrollzentrale/package-lock.json }
+      - name: Python
+        run: bash ci/python-env.sh
+      - run: npm ci --no-audit --no-fund
+        env: { ELECTRON_SKIP_BINARY_DOWNLOAD: '1' }
+      - run: npx playwright install ${{ vars.KZ_RUNNERS == 'github' && '--with-deps' || '' }} chromium
+      # builds re-env-gui (the server keeps Docker's layer cache, so only changes rebuild),
+      # starts a container of its own and drives Ghidra Live, ImHex and DIE in it
+      - name: Build and check the tool container
+        run: '"$PY" ci/gui-smoke.py'
+        env: { GITHUB_TOKEN: '${{ github.token }}' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with: { name: screenshots-gui-container, path: kontrollzentrale/test-results/, if-no-files-found: ignore }
 
   app:
     name: App ${{ matrix.os }}

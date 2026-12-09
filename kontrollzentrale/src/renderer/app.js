@@ -64,7 +64,11 @@
     jobs: new Map(), now: [],
     focus: null, focusAt: 0,
     mon: { pin: null, sources: [], current: null, stream: null, streamId: null, busy: false },
+    // the tool container (re_gui.py): Ghidra Live, ImHex, DIE drawn inside the monitor
+    gui: { state: 'unknown', running: false, url: '', image: false, starting: false, line: '', err: '', autoTried: false },
+    big: false,
   };
+  const GUI_TOOLS = new Set(['ghidra', 'imhex', 'die']);
 
   const fmtTime = (ms) => new Date(ms).toTimeString().slice(0, 8);
   const ago = (ms) => {
@@ -528,12 +532,84 @@
   }
 
   // ---------------------------------------------------------------- tool monitor
+  // the window an agent works in: in the container the tool itself (on Windows the sandbox
+  // tools would otherwise mean the sandbox window)
+  function focusWindow(f) {
+    if (!f) return null;
+    return S.gui.running && GUI_TOOLS.has(f.tool) ? f.tool : f.window;
+  }
   function liveWindow() {
-    return S.focus && Date.now() - S.focus.t < 25000 ? S.focus.window : null;
+    return S.focus && Date.now() - S.focus.t < 25000 ? focusWindow(S.focus) : null;
+  }
+
+  // ---- tool container: status, start, windows
+  async function pollGui() {
+    if (!S.bridgeUp && !S.hello.demo) return;
+    try {
+      const st = await call('gui_status', {}, 30000);
+      const was = S.gui.running;
+      Object.assign(S.gui, st || {}, { err: S.gui.starting ? S.gui.err : '' });
+      if (S.gui.running !== was) { S.mon.current = null; S.mon.sig = ''; mountGui(); pollSources(); }
+      // an image that is already built starts by itself; the first build waits for a click
+      if (!S.gui.running && S.gui.image && !S.gui.outdated && S.gui.state !== 'no-docker' && !S.gui.autoTried && !S.gui.starting) {
+        S.gui.autoTried = true;
+        startGui();
+      }
+    } catch (e) {
+      S.gui.state = 'error';
+    }
+    renderMonitor();
+  }
+
+  async function startGui() {
+    if (S.gui.starting) return;
+    S.gui.starting = true;
+    S.gui.err = '';
+    S.gui.line = S.gui.image ? 'Tool-Container startet …' : 'Tool-Container wird eingerichtet (einmalig 5 bis 15 Minuten) …';
+    S.mon.sig = '';
+    renderMonitor();
+    addLines('jobs', [{ t: Date.now(), who: 'Tools', msg: S.gui.line, kind: 'sys' }]);
+    try {
+      const r = await call('gui_start', {}, 45 * 60 * 1000);
+      addLines('jobs', [{ t: Date.now(), who: 'Tools', msg: `Tool-Container ${r}`, kind: 'ok' }]);
+    } catch (e) {
+      S.gui.err = e.message;
+      addLines('jobs', [{ t: Date.now(), who: 'Tools', msg: e.message, kind: 'err' }]);
+    } finally {
+      S.gui.starting = false;
+      S.mon.sig = '';
+      await pollGui();
+    }
+  }
+
+  // the container's screen: one webview (in the preview a stand-in), kept while it runs
+  let guiView = null;
+  function mountGui() {
+    const stage = $('#stage');
+    if (!S.gui.running) {
+      if (guiView) { guiView.remove(); guiView = null; }
+      stage.classList.remove('gui');
+      return;
+    }
+    stage.classList.add('gui');
+    if (guiView) return;
+    if (!window.kz.isElectron) {
+      guiView = h('div', { class: 'gui-view gui-stand-in' }, h('p', { text: 'Bildschirm des Tool-Containers (in der App bedienbar)' }));
+    } else {
+      guiView = document.createElement('webview');
+      guiView.className = 'gui-view';
+      guiView.setAttribute('partition', 'persist:re-gui');
+      guiView.setAttribute('webpreferences', 'contextIsolation=yes,sandbox=yes');
+      guiView.setAttribute('src', S.gui.url || 'http://127.0.0.1:6080/kz.html');
+      // the container restarted or was not up yet: try again
+      guiView.addEventListener('did-fail-load', (e) => { if (e.errorCode !== -3) setTimeout(() => guiView && guiView.reload(), 3000); });
+    }
+    stage.prepend(guiView);
   }
 
   async function pollSources() {
     if (S.mon.busy) return;
+    if (S.gui.running) return pollGuiSources();
     // macOS: without Screen Recording there is nothing to see; ask once (the system dialog), then wait
     if (S.platform === 'macos' && S.screen && S.screen !== 'granted') {
       if (S.mon.asked) { renderMonitor(); return; }
@@ -565,6 +641,30 @@
     renderMonitor();
   }
 
+  // container windows; on Windows the sandbox (x64dbg, Procmon) stays a captured real window
+  async function pollGuiSources() {
+    S.mon.busy = true;
+    try {
+      const list = (await call('gui_windows', {}, 15000) || []).map((w) => ({ ...w, kind: 'gui', label: toolLabel(w.tool), thumb: '' }));
+      let real = [];
+      if (S.platform === 'windows') {
+        real = (await kz.sources(false).catch(() => [])).filter((x) => !GUI_TOOLS.has(x.tool));
+      }
+      S.mon.sources = [...list, ...real];
+      S.mon.err = '';
+    } catch (e) {
+      S.mon.sources = [];
+      S.mon.err = `Tool-Container: ${e.message}`;
+    } finally {
+      S.mon.busy = false;
+    }
+    chooseSource();
+    renderMonitor();
+  }
+  function toolLabel(t) {
+    return { ghidra: 'Ghidra', imhex: 'ImHex', die: 'Detect It Easy', sandbox: 'Sandbox', x64dbg: 'x64dbg', procmon: 'Procmon', procexp: 'Process Explorer' }[t] || t;
+  }
+
   function monitorError(e) {
     const msg = String((e && e.message) || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
     if (S.platform === 'macos' && /Failed to get sources/i.test(msg)) {
@@ -578,6 +678,7 @@
   function rank(s) {
     let r = 0;
     if (s.id === S.mon.current) r += 4;
+    if (s.kind === 'gui' && s.active) r += 5;
     if (/CodeBrowser/i.test(s.name)) r += 2;
     if (/Ghidra:\s|Project Window/i.test(s.name) && !/CodeBrowser/i.test(s.name)) r -= 1;
     return r;
@@ -594,9 +695,19 @@
     const pin = S.mon.pin;
     let want = null;
     if (pin) want = (pin.id && src.find((s) => s.id === pin.id)) || bestOf(pin.tool);
+    if (!want && S.gui.running) {
+      // the container is the truth: the agents' hooks bring their tool to the front there; a
+      // dialog in front (not a tool window) keeps what is shown
+      want = src.find((s) => s.kind === 'gui' && s.active) || src.find((s) => s.id === S.mon.current) || null;
+      if (want && want.kind === 'gui') want = { ...want, active: true };   // nothing to raise
+    }
     if (!want) {
-      const lw = liveWindow() || (S.focus && S.focus.window);
+      const lw = liveWindow() || focusWindow(S.focus);
       want = (lw && bestOf(lw)) || src.find((s) => s.id === S.mon.current) || bestOf('ghidra') || src[0] || null;
+    }
+    if (want && want.kind === 'gui' && !want.active) {
+      want.active = true;
+      call('gui_raise', { id: want.id }).catch(() => {});
     }
     const id = want ? want.id : null;
     if (id !== S.mon.current) {
@@ -608,6 +719,13 @@
   function choose(pin) {
     S.mon.pin = pin;
     S.mon.sig = '';
+    // the hooks open files for the agents but leave the tool the person chose in front
+    if (S.gui.running) {
+      call('gui_pin', { tool: pin ? pin.tool : '' }).catch(() => {});
+      if (pin && GUI_TOOLS.has(pin.tool) && !S.mon.sources.some((x) => x.kind === 'gui' && x.tool === pin.tool)) {
+        call('show', { tool: pin.tool, file: '' }, 120000).then(() => pollSources()).catch((e) => toast(e.message, 'err'));
+      }
+    }
     chooseSource();
     renderMonitor();
   }
@@ -621,7 +739,10 @@
     }
     v.srcObject = null;
     S.mon.capErr = '';
+    const src = id && S.mon.sources.find((s) => s.id === id);
+    $('#stage').classList.toggle('show-gui', !!(src && src.kind === 'gui'));
     if (!id) return;
+    if (src && src.kind === 'gui') return;   // the container screen shows it (mountGui)
     if (kz.capture) {   // preview / tests: a canvas stream
       v.srcObject = kz.capture(id);
       v.play().catch(() => {});
@@ -653,10 +774,13 @@
     const src = S.mon.sources;
     const cur = src.find((s) => s.id === S.mon.current);
     const lw = liveWindow();
-    const f = cur && S.focus && S.focus.window === cur.tool ? S.focus : null;
+    const f = cur && S.focus && focusWindow(S.focus) === cur.tool ? S.focus : null;
     const pin = S.mon.pin;
+    const G = S.gui;
+    const inGui = !!(cur && cur.kind === 'gui');
     const sig = JSON.stringify([src.map((s) => [s.id, s.name, s.tool, s.thumb ? s.thumb.length : 0]), S.mon.current, lw,
-      pin, S.screen, S.platform, S.mon.err, S.mon.capErr, S.mon.docked, S.mon.dockErr, f && [f.tool, f.target, f.select, f.file]]);
+      pin, S.screen, S.platform, S.mon.err, S.mon.capErr, S.mon.docked, S.mon.dockErr, f && [f.tool, f.target, f.select, f.file],
+      G.running, G.starting, G.line, G.err, G.image, G.state, S.big]);
     if (sig === S.mon.sig) return;
     S.mon.sig = sig;
     // channel buttons
@@ -664,7 +788,9 @@
     ch.textContent = '';
     ch.append(h('button', { class: pin ? '' : 'on', 'data-auto': '1', title: 'Folgt automatisch dem Tool, in dem ein Agent gerade arbeitet' }, 'Automatisch'));
     const seen = new Set();
-    for (const s of src) {
+    // with the container every tool has its channel, also before it opened (a click opens it)
+    const chans = [...(G.running ? [...GUI_TOOLS].map((t) => ({ tool: t, label: toolLabel(t) })) : []), ...src];
+    for (const s of chans) {
       if (seen.has(s.tool)) continue;
       seen.add(s.tool);
       ch.append(h('button', { class: `${pin && pin.tool === s.tool ? 'on' : ''} ${lw === s.tool ? 'live' : ''}`, 'data-tool': s.tool }, s.label));
@@ -675,17 +801,31 @@
     const empty = $('#stageEmpty');
     empty.textContent = '';
     const access = S.screen;
-    if (access && access !== 'granted' && S.platform === 'macos') {
+    const guiOffer = () => {
+      if (G.starting) return [h('p', { class: 'big', text: 'Tool-Container startet' }), h('p', { class: 'hint', text: G.line || '' })];
+      if (G.state === 'no-docker') return [h('p', { class: 'hint', text: 'Für Ghidra, ImHex und Detect It Easy in der App muss Docker laufen.' })];
+      return [h('p', { class: 'hint', text: G.image ? 'Ghidra, ImHex und Detect It Easy können direkt hier in der App laufen.'
+        : 'Ghidra, ImHex und Detect It Easy können direkt hier in der App laufen. Das Einrichten dauert einmalig 5 bis 15 Minuten.' }),
+      h('button', { class: 'btn small', 'data-gui-start': '1' }, G.image ? 'Tools in der App starten' : 'Tools in der App einrichten'),
+      ...(G.err ? [h('p', { class: 'hint warn-text', text: G.err })] : [])];
+    };
+    if (!G.running && G.starting) {
+      empty.append(...guiOffer());
+      empty.hidden = false;
+    } else if (!G.running && access && access !== 'granted' && S.platform === 'macos') {
       empty.append(h('p', { class: 'big', text: 'Live-Ansicht braucht die Berechtigung Bildschirmaufnahme' }),
         h('p', { text: 'macOS fragt beim ersten Mal. Danach die App einmal neu starten.' }),
         h('button', { class: 'btn small', onclick: () => kz.openScreenSettings() }, 'Systemeinstellungen öffnen'));
       empty.hidden = false;
+    } else if (!cur && G.running) {
+      empty.hidden = true;   // the container screen shows itself (Ghidra Live is still starting)
     } else if (!cur) {
       empty.append(h('p', { class: 'big', text: 'Kein Tool-Fenster offen' }),
         h('p', { text: S.platform === 'windows'
           ? 'Ghidra Live und die Sandbox mit Detect It Easy, ImHex, x64dbg und Procmon erscheinen hier, sobald ein Agent sie benutzt.'
           : 'Ghidra Live, ImHex und Detect It Easy erscheinen hier, sobald ein Agent sie benutzt.' }),
-        ...(S.platform === 'windows' ? [h('button', { class: 'btn small', onclick: () => raise('sandbox') }, 'Sandbox öffnen')] : []));
+        ...(S.platform === 'windows' ? [h('button', { class: 'btn small', onclick: () => raise('sandbox') }, 'Sandbox öffnen')] : []),
+        ...(!G.running ? guiOffer() : []));
       empty.hidden = false;
     } else if (S.mon.dockErr === 'access') {
       empty.append(h('p', { class: 'big', text: 'Zum Bedienen braucht die Kontrollzentrale die Freigabe Bedienungshilfen' }),
@@ -701,13 +841,16 @@
       empty.hidden = true;
     }
     if (S.mon.err && !cur) empty.append(h('p', { class: 'hint warn-text', text: S.mon.err }));
+    stage.classList.toggle('show-gui', G.running && (!cur || inGui));
     // caption
     const cap = $('#caption');
     cap.textContent = '';
     if (cur) {
       if (lw === cur.tool) cap.append(h('span', { class: 'onair', text: 'LIVE' }));
       cap.append(h('span', { class: 'src', text: cur.name }));
-      if (kz.dock) {
+      if (inGui) {
+        cap.append(h('span', { class: 'dock on', text: 'in der App', title: 'Läuft im Tool-Container: direkt hier mit Maus und Tastatur bedienen' }));
+      } else if (kz.dock) {
         cap.append(S.mon.docked === cur.id
           ? h('span', { class: 'dock on', text: 'angedockt', title: 'Das echte Fenster liegt über diesem Bereich. Ein Klick hier holt es wieder nach vorn.' })
           : h('span', { class: 'dock', text: 'Klicken zum Bedienen' }));
@@ -721,17 +864,27 @@
         if (bits.length) cap.append(h('span', { class: 'ctx', text: bits.join('  ') }));
       }
       cap.hidden = false;
+    } else if (G.running) {
+      cap.append(h('span', { class: 'src', text: 'Tool-Container' }), h('span', { class: 'ctx', text: 'Ghidra Live startet, ImHex und Detect It Easy öffnen sich mit dem ersten Aufruf' }));
+      cap.hidden = false;
     } else cap.hidden = true;
     $('#btnRaise').disabled = !cur;
-    $('#btnUndock').hidden = !S.mon.docked;
+    $('#btnRaise').hidden = inGui;
+    $('#btnUndock').hidden = !S.mon.docked || inGui;
+    $('#btnGui').hidden = G.running || G.starting || G.state === 'no-docker' || !cur;
+    $('#btnBig').classList.toggle('on', S.big);
+    $('#btnBig').textContent = S.big ? 'Verkleinern' : 'Groß';
     // thumbnail strip: one per window, so two Ghidra windows can both be picked
     const strip = $('#strip');
     strip.textContent = '';
     for (const s of src) {
-      strip.append(h('button', { class: `thumb ${s.id === S.mon.current ? 'on' : ''} ${lw === s.tool ? 'live' : ''}`, title: s.name, 'data-id': s.id, 'data-tool': s.tool },
-        s.thumb ? h('img', { src: s.thumb, alt: '' }) : h('div', { class: 'ph' }), h('span', { text: s.label })));
+      // container windows have no picture of their own: their title says which one it is
+      strip.append(h('button', { class: `thumb ${s.kind === 'gui' ? 'text' : ''} ${s.id === S.mon.current ? 'on' : ''} ${lw === s.tool ? 'live' : ''}`, title: s.name, 'data-id': s.id, 'data-tool': s.tool },
+        s.kind === 'gui' ? null : s.thumb ? h('img', { src: s.thumb, alt: '' }) : h('div', { class: 'ph' }), h('span', { text: s.kind === 'gui' ? s.name : s.label })));
     }
-    strip.hidden = src.length < 2;
+    // in the container only a tool with several windows (Ghidra) needs the list
+    const perTool = new Set(src.map((s) => s.tool));
+    strip.hidden = src.length < 2 || (G.running && perTool.size === src.length);
   }
 
   // ---- docking: a click into the picture lays the real window over it (main: dock.js)
@@ -775,11 +928,24 @@
   function wireMonitor() {
     $('#stage').addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || e.target.closest('button, a')) return;
+      if ($('#stage').classList.contains('show-gui')) return;   // the container takes the click itself
       if (!S.mon.sources.some((x) => x.id === S.mon.current)) return;
       e.preventDefault();
       dockCurrent();
     });
     $('#btnUndock').addEventListener('click', undock);
+    $('#monitor').addEventListener('click', (e) => {
+      if (e.target.closest('[data-gui-start]')) startGui();
+    });
+    $('#btnBig').addEventListener('click', () => {
+      S.big = !S.big;
+      document.body.classList.toggle('mon-big', S.big);
+      S.mon.sig = '';
+      renderMonitor();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && S.big && !$('#stage').contains(document.activeElement)) $('#btnBig').click();
+    });
     setInterval(followDock, 400);
     // pointerdown: a redraw between press and release cannot eat the choice
     $('#channels').addEventListener('pointerdown', (e) => {
@@ -1256,6 +1422,14 @@
       renderSuite();
     });
     kz.onEvent((e) => {
+      if (e.event === 'gui') {   // tool container build / start output
+        const line = String(e.line || '').trim();
+        if (!line) return;
+        S.gui.line = line.length > 140 ? `${line.slice(0, 140)} …` : line;
+        addLines('jobs', [{ t: Date.now(), who: 'Tools', msg: line, kind: /error|fehlgeschlagen|failed/i.test(line) ? 'err' : '' }]);
+        renderMonitor();
+        return;
+      }
       if (e.event === 'preflight' && S.preflight) {
         S.preflight.parts[e.name] = { state: e.state, detail: e.detail };
         renderSuite();
@@ -1352,7 +1526,8 @@
     setTimeout(pollTasks, 1200);
     setInterval(pollTask, 4000);
     setInterval(pollSources, 3000);
-    pollSources();
+    setInterval(pollGui, 5000);
+    pollGui().then(pollSources);
     setInterval(() => { renderNow(); if (S.focus) renderMonitor(); }, 5000);
     setInterval(async () => { if (S.platform === 'macos') { S.screen = await kz.screenAccess(); } }, 10000);
     // The first start: check the suite once, so everything is up without asking.

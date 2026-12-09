@@ -191,7 +191,10 @@ It Easy, the Windows Sandbox, with the one an agent works in marked), the live t
 agents, approvals and findings. It checks and starts the suite when it opens and starts
 analyses through `re_start.py`, so every rule below applies unchanged. The installers build
 it on the machine (`kontrollzentrale/install-macos.sh`, `kontrollzentrale\install-windows.ps1`).
-macOS asks once for Screen Recording (for the live picture). Details, build and tests:
+With Docker, Ghidra Live, ImHex and Detect It Easy can run in a Linux container whose screen
+is the tool monitor, so you work in them inside the app and the agents drive the same tools
+(`re_gui.py`, `gui-container/`; first start builds the image). Without it, macOS asks once
+for Screen Recording (for the live picture). Details, build and tests:
 [kontrollzentrale/README.md](kontrollzentrale/README.md).
 
 ## Live mode

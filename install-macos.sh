@@ -118,7 +118,8 @@ if ! command -v brew >/dev/null; then
   exit 1
 fi
 mkdir -p "$ROOT" "$ROOT/apps" "$ROOT/ghidra-projects" "$ROOT/ghidra-live"
-cp "$HERE/re_mcp.py" "$HERE/ghidra_mcp.py" "$HERE/mcp_check.py" "$HERE/re-focus.sh" "$HERE/workspace.py" "$HERE/patch_pyghidra_gui.py" "$HERE/re_start.py" "$HERE/ghidra_follow.py" "$HERE/control_bridge.py" "$HERE/requirements.txt" "$ROOT/"
+cp "$HERE/re_mcp.py" "$HERE/ghidra_mcp.py" "$HERE/mcp_check.py" "$HERE/re-focus.sh" "$HERE/workspace.py" "$HERE/patch_pyghidra_gui.py" "$HERE/re_start.py" "$HERE/ghidra_follow.py" "$HERE/control_bridge.py" "$HERE/re_gui.py" "$HERE/requirements.txt" "$ROOT/"
+rm -rf "$ROOT/gui-container" && cp -R "$HERE/gui-container" "$ROOT/gui-container"   # tool container (re_gui.py)
 chmod +x "$ROOT/re-focus.sh"
 
 say "Homebrew packages"

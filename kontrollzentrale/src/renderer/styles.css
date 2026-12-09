@@ -322,3 +322,17 @@ textarea.input { resize: vertical; min-height: 64px; line-height: 1.45; }
   * { animation: none !important; transition: none !important; }
 }
 .console-bar > .btn { flex: none; }
+
+/* ------------------------------------------------------------ tool container (re_gui.py) */
+.gui-view { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: none; background: #1b1f24; }
+.stage.show-gui .gui-view { display: flex; }
+.stage.show-gui video { visibility: hidden; }
+.stage.show-gui { cursor: default; }
+.gui-stand-in { place-content: center; color: var(--text-3); }
+.stage.show-gui .gui-stand-in { display: grid; }
+.gui-stand-in p { margin: 0; }
+#btnBig.on { border-color: var(--live); }
+/* "Groß": the monitor lies over the whole app between title bar and status bar */
+body.mon-big #monitor { position: fixed; inset: 44px 0 24px 0; z-index: 40; background: var(--panel); border-top: 1px solid var(--line); }
+.thumb.text { width: auto; max-width: 260px; height: auto; padding: 6px 10px; }
+.thumb.text span { position: static; display: block; border-top: 0; padding: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

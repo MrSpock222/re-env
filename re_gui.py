@@ -1,0 +1,382 @@
+"""The re-env tool container: Ghidra Live, ImHex and Detect It Easy in a Linux container,
+shown and operated inside the Kontrollzentrale (no external windows, no screen capture).
+
+The container runs a virtual screen (TigerVNC) with the tools on it and serves it to the
+app as a web page (noVNC, http://127.0.0.1:6080/kz.html): the Kontrollzentrale draws that
+screen in its tool monitor, and mouse and keyboard go straight to the tools. The screen
+takes the size of the monitor, every tool window fills it, and the monitor switches
+between them.
+
+Ghidra Live inside the container is the same pyghidra-mcp GUI server as on the host
+(streamable HTTP on 127.0.0.1:8765, MCP server "ghidra-live"), so Claude, the ARTEX
+agents and ghidra_follow.py work with it unchanged: what the agents do appears in the
+same Ghidra you see. workspace.py hands ImHex / Detect It Easy / Ghidra to the container
+while it runs (agents' hexdumps select the bytes in ImHex, as before).
+
+Files: the home folder is mounted read-only at the same path (macOS/Linux), drives at
+/host/<letter> on Windows (pyghidra-mcp's import_binary translates C:\\... paths). Files
+outside are copied into ~/re-env/gui-share first. The tools never write to your files.
+
+  python re_gui.py build [--pull]        build the image (re-env-gui), 5 to 15 minutes
+  python re_gui.py start                 build if needed, then start (stops nothing else)
+  python re_gui.py stop
+  python re_gui.py status                JSON: running, url, mcp
+  python re_gui.py windows               JSON: the tool windows in the container
+  python re_gui.py show TOOL [FILE] [--select START END] [--auto]
+                                         TOOL: ghidra, imhex, die
+  python re_gui.py raise ID              ID from `windows` (gui:<number>)
+  python re_gui.py pin [TOOL|off]        the app's manual choice: --auto calls of the
+                                         hooks open files but do not switch away from it
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = Path(os.environ.get("RE_ENV_HOME", Path.home() / "re-env"))
+WIN = sys.platform == "win32"
+NAME = os.environ.get("RE_GUI_NAME", "re-env-gui")   # tests run their own next to yours
+IMAGE = "re-env-gui:latest"
+HOME_VOLUME = NAME + "-home"             # tool settings (Ghidra, ImHex) survive restarts
+VNC_PORT = int(os.environ.get("RE_GUI_PORT", "6080"))
+MCP_PORT = int(os.environ.get("RE_GUI_MCP_PORT", "8765"))
+URL = f"http://127.0.0.1:{VNC_PORT}/kz.html"
+PIN = ROOT / "gui-pin"
+MARK = ROOT / "gui-container.json"       # written on start, removed on stop: cheap "is it on"
+SHARE = ROOT / "gui-share"               # copies of files from outside the mounted folders
+TOOLS = ("ghidra", "imhex", "die")
+CONTEXT_FILES = ["Dockerfile", "install_pkg.sh", "entry.sh", "ctl.py", "openbox-rc.xml",
+                 "kz.html", "patch_pyghidra_paths.py"]
+# release assets, alternatives in order (see gui-container/fetch_release.py)
+ASSETS = {
+    "IMHEX_URL": ("WerWolv/ImHex", "latest", r"Ubuntu-24\.04-x86_64\.deb$ || x86_64\.AppImage$"),
+    "DIE_URL": ("horsicq/DIE-engine", "latest",
+                r"[Uu]buntu[_-]24\.04.*amd64\.deb$ || [Dd]ebian[_-]12.*amd64\.deb$ || x86_64\.AppImage$"),
+}
+
+
+def _say(msg: str) -> None:
+    print(f"[re-gui] {msg}", file=sys.stderr, flush=True)
+
+
+def _run(args: list[str], timeout: float = 30, **kw) -> subprocess.CompletedProcess:
+    if WIN:
+        kw.setdefault("creationflags", subprocess.CREATE_NO_WINDOW)
+    return subprocess.run(args, capture_output=True, text=True, timeout=timeout, encoding="utf-8",
+                          errors="replace", **kw)
+
+
+def _source_dir() -> Path:
+    """gui-container/ next to this file (repo or ~/re-env)."""
+    for d in (HERE / "gui-container", ROOT / "gui-container"):
+        if (d / "Dockerfile").is_file():
+            return d
+    raise FileNotFoundError("gui-container/Dockerfile fehlt: re-env-Installer ausführen")
+
+
+def _requirements() -> str:
+    """pyghidra-mcp and mcp pinned like the host (requirements.txt)."""
+    for f in (HERE / "requirements.txt", ROOT / "requirements.txt"):
+        if f.is_file():
+            keep = [ln.split("#")[0].strip() for ln in f.read_text(encoding="utf-8").splitlines()
+                    if re.match(r"\s*(pyghidra-mcp|mcp)\b", ln)]
+            if keep:
+                return "\n".join(keep) + "\n"
+    return "pyghidra-mcp==0.3.0\nmcp[cli]==1.30.0\n"
+
+
+def _patch_gui() -> Path:
+    for f in (HERE / "patch_pyghidra_gui.py", ROOT / "patch_pyghidra_gui.py"):
+        if f.is_file():
+            return f
+    raise FileNotFoundError("patch_pyghidra_gui.py fehlt")
+
+
+def context_hash() -> str:
+    """What the image is built from: a changed file means a new build."""
+    h = hashlib.sha256()
+    src = _source_dir()
+    for n in CONTEXT_FILES:
+        h.update(n.encode() + b"\0" + (src / n).read_bytes())
+    h.update(_requirements().encode())
+    h.update(_patch_gui().read_bytes())
+    return h.hexdigest()[:16]
+
+
+def image_hash() -> str:
+    r = _run(["docker", "image", "inspect", IMAGE, "--format", '{{index .Config.Labels "re-env.hash"}}'])
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def _dockerfile_arg(name: str) -> str:
+    m = re.search(rf"^ARG {name}=(\S+)", (_source_dir() / "Dockerfile").read_text(encoding="utf-8"), re.M)
+    return m.group(1) if m else ""
+
+
+def build_args(log=print) -> dict:
+    """Download URLs of Ghidra (the installers' version), ImHex and DIE (newest release)."""
+    sys.path.insert(0, str(_source_dir()))
+    import fetch_release as fr
+    out = {}
+    _tag, name, out["GHIDRA_URL"] = fr.find_asset("NationalSecurityAgency/ghidra", _dockerfile_arg("GHIDRA_TAG"), r"_PUBLIC_.*\.zip$")
+    log(f"Ghidra: {name}")
+    for key, (repo, tag, rx) in ASSETS.items():
+        tag, name, out[key] = fr.find_asset(repo, tag, rx)
+        log(f"{repo.split('/')[1]} {tag}: {name}")
+    return out
+
+
+def build(pull: bool = False, log=print) -> str:
+    """docker build in a small temporary context (only the files the image needs)."""
+    want = context_hash()
+    urls = build_args(log)
+    with tempfile.TemporaryDirectory(prefix="re-gui-") as tmp:
+        t = Path(tmp)
+        src = _source_dir()
+        for n in CONTEXT_FILES:
+            shutil.copy2(src / n, t / n)
+        shutil.copy2(_patch_gui(), t / "patch_pyghidra_gui.py")
+        (t / "requirements-gui.txt").write_text(_requirements(), encoding="utf-8")
+        args = ["docker", "build", "--platform", "linux/amd64", "-t", IMAGE, "--label", f"re-env.hash={want}"]
+        for k, v in urls.items():
+            args += ["--build-arg", f"{k}={v}"]
+        if pull:
+            args.append("--pull")
+        args.append(str(t))
+        log("$ docker build -t " + IMAGE + " (Ghidra, ImHex, DIE)")
+        p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             encoding="utf-8", errors="replace",
+                             **({"creationflags": subprocess.CREATE_NO_WINDOW} if WIN else {}))
+        for line in p.stdout:
+            log(line.rstrip())
+        if p.wait() != 0:
+            raise RuntimeError(f"docker build fehlgeschlagen (Code {p.returncode})")
+    return want
+
+
+# ------------------------------------------------------------------ paths and mounts
+def _drives() -> list[str]:
+    """Windows: fixed drives that exist (C, D, J, ...)."""
+    out = []
+    for c in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+        if Path(f"{c}:\\").exists():
+            out.append(c)
+    return out
+
+
+def live_project_host() -> Path:
+    return ROOT / "ghidra-live-container"
+
+
+def live_project_container() -> str:
+    return "/re-gui/ghidra-live" if WIN else str(live_project_host())
+
+
+def to_container(path: str, win: bool = WIN, home: str | None = None) -> str | None:
+    """Where the container sees a host file, or None when it is not mounted."""
+    if not path:
+        return None
+    if win:
+        m = re.match(r"^([A-Za-z]):[\\/](.*)$", path)
+        if not m:
+            return None
+        return f"/host/{m.group(1).lower()}/" + m.group(2).replace("\\", "/")
+    home = home or str(Path.home())
+    p = os.path.abspath(path)
+    return p if p == home or p.startswith(home.rstrip("/") + "/") else None
+
+
+def mounts(win: bool = WIN, home: str | None = None, drives: list[str] | None = None) -> list[str]:
+    args = ["-v", f"{HOME_VOLUME}:/home/re"]
+    share = str(SHARE)
+    if win:
+        for d in (drives if drives is not None else _drives()):
+            args += ["-v", f"{d}:\\:/host/{d.lower()}:ro"]
+        args += ["-v", f"{live_project_host()}:{live_project_container()}",
+                 "-v", f"{share}:/re-gui/share:ro", "-e", "RE_GUI_PATHMAP=windows"]
+    else:
+        home = home or str(Path.home())
+        args += ["-v", f"{home}:{home}:ro", "-v", f"{live_project_host()}:{live_project_host()}",
+                 "-e", f"RE_GUI_HOSTHOME={home}"]
+    return args
+
+
+def run_args(win: bool = WIN, home: str | None = None, drives: list[str] | None = None,
+             uid: str | None = None) -> list[str]:
+    args = ["docker", "run", "-d", "--name", NAME, "--platform", "linux/amd64", "--restart", "unless-stopped",
+            "--shm-size", "512m", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            "-p", f"127.0.0.1:{VNC_PORT}:6080", "-p", f"127.0.0.1:{MCP_PORT}:8765",
+            "-e", f"GHIDRA_LIVE={live_project_container()}"]
+    if not win:
+        uid = uid or f"{os.getuid()}:{os.getgid()}"
+        args += ["--user", uid]
+    return args + mounts(win, home, drives) + [IMAGE]
+
+
+def _container_file(path: str) -> str:
+    """The path of FILE inside the container; files outside the mounts are copied in."""
+    if not path:
+        return ""
+    inside = to_container(path)
+    if inside:
+        return inside
+    src = Path(path)
+    SHARE.mkdir(parents=True, exist_ok=True)
+    dst = SHARE / f"{hashlib.sha256(str(src).encode()).hexdigest()[:8]}-{src.name}"
+    shutil.copy2(src, dst)
+    return to_container(str(dst)) or (f"/re-gui/share/{dst.name}" if WIN else str(dst))
+
+
+# ------------------------------------------------------------------ lifecycle
+def _port_open(port: int) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+def state() -> str:
+    r = _run(["docker", "inspect", NAME, "--format", "{{.State.Status}}"], timeout=15)
+    return r.stdout.strip() if r.returncode == 0 else "missing"
+
+
+def running() -> bool:
+    """Cheap check for the hooks: the start mark and the web port."""
+    return MARK.is_file() and _port_open(VNC_PORT)
+
+
+def status() -> dict:
+    st = state()
+    return {"state": st, "running": st == "running" and _port_open(VNC_PORT), "url": URL,
+            "mcp": _port_open(MCP_PORT), "image": bool(image_hash()), "outdated": image_hash() not in ("", context_hash())}
+
+
+def start(log=print) -> str:
+    st = state()
+    if st == "running" and image_hash() == context_hash():
+        MARK.write_text(json.dumps({"url": URL, "t": time.time()}), encoding="utf-8")
+        return "läuft schon"
+    if st != "missing":
+        _run(["docker", "rm", "-f", NAME], timeout=60)
+    if image_hash() != context_hash():
+        log("Image fehlt oder ist veraltet: baue re-env-gui (einmalig 5 bis 15 Minuten)")
+        build(log=log)
+    for port, what in ((MCP_PORT, "Ghidra Live (MCP)"), (VNC_PORT, "Tool-Ansicht")):
+        if _port_open(port):
+            raise RuntimeError(f"Port {port} ist belegt ({what}): läuft Ghidra Live noch auf dem Rechner? Erst beenden.")
+    live_project_host().mkdir(parents=True, exist_ok=True)
+    SHARE.mkdir(parents=True, exist_ok=True)
+    r = _run(run_args(), timeout=120)
+    if r.returncode != 0:
+        raise RuntimeError("docker run: " + (r.stderr or r.stdout).strip()[-400:])
+    for _ in range(60):
+        if _port_open(VNC_PORT):
+            break
+        time.sleep(1)
+    MARK.write_text(json.dumps({"url": URL, "t": time.time()}), encoding="utf-8")
+    return "gestartet: " + URL
+
+
+def stop() -> str:
+    MARK.unlink(missing_ok=True)
+    r = _run(["docker", "rm", "-f", NAME], timeout=60)
+    return "gestoppt" if r.returncode == 0 else "lief nicht"
+
+
+# ------------------------------------------------------------------ windows
+def _ctl(*args: str, timeout: float = 30) -> str:
+    r = _run(["docker", "exec", NAME, "python3", "/opt/re-gui/ctl.py", *args], timeout=timeout)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout).strip()[-300:] or f"ctl {args[0]} fehlgeschlagen")
+    return r.stdout.strip()
+
+
+def windows() -> list[dict]:
+    return json.loads(_ctl("windows", timeout=10) or "[]")
+
+
+def raise_window(wid: str) -> str:
+    return _ctl("raise", str(wid).removeprefix("gui:"))
+
+
+def pinned() -> str:
+    try:
+        return PIN.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def pin(tool: str) -> str:
+    if tool in ("", "off", "none", None):
+        PIN.unlink(missing_ok=True)
+        return "automatisch"
+    PIN.write_text(tool, encoding="utf-8")
+    return tool
+
+
+def show(tool: str, file: str = "", select: list[int] | None = None, auto: bool = False) -> str:
+    tool = tool.lower()
+    if tool not in TOOLS:
+        return f"{tool}: nicht im Tool-Container"
+    args = ["open", tool, _container_file(file) if file else "-"]
+    if select:
+        args += [str(int(select[0])), str(int(select[1]))]
+    p = pinned()
+    if auto and p and p != tool:
+        args.append("--no-raise")   # the person chose another tool in the app: open, do not switch
+    return _ctl(*args, timeout=90)
+
+
+def main() -> None:
+    a = sys.argv[1:]
+    auto = "--auto" in a
+    a = [x for x in a if x != "--auto"]
+    select = None
+    if "--select" in a:
+        i = a.index("--select")
+        select = [int(a[i + 1], 0), int(a[i + 2], 0)]
+        del a[i:i + 3]
+    if not a or a[0] in ("-h", "--help"):
+        print(__doc__)
+        return
+    c = a[0]
+    try:
+        if c == "build":
+            print(build(pull="--pull" in a))
+        elif c == "start":
+            print(start())
+        elif c == "stop":
+            print(stop())
+        elif c == "status":
+            print(json.dumps(status()))
+        elif c == "windows":
+            print(json.dumps(windows()))
+        elif c == "show" and len(a) >= 2:
+            print(show(a[1], a[2] if len(a) > 2 else "", select, auto))
+        elif c == "raise" and len(a) == 2:
+            print(raise_window(a[1]))
+        elif c == "pin":
+            print(pin(a[1] if len(a) > 1 else "off"))
+        elif c == "run-args":   # for tests and debugging
+            print(json.dumps(run_args()))
+        else:
+            print(__doc__)
+            sys.exit(2)
+    except Exception as e:  # noqa: BLE001
+        print(f"re-gui: {e}", file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

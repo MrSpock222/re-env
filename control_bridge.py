@@ -20,6 +20,12 @@ Commands
   complete {id}              mark a task done by hand (results stay)
   show {tool, file}          bring a tool's real window to the front (for interacting)
   profiles                   make sure the model/effort profiles exist in ARTEX
+  gui_status                 the tool container (re_gui.py): running, url, image
+  gui_start / gui_stop       start (builds the image first if needed; "gui" events with the
+                             build output) / stop it
+  gui_windows                tool windows in the container
+  gui_raise {id}             bring one to the front
+  gui_pin {tool}             the operator's choice in the monitor ("" = follow the agents)
 
 Everything that decides what an analysis may do (modes, scope, blocked hosts, network,
 trusted list) stays in re_start.py and workspace.py; the app starts analyses through
@@ -279,10 +285,51 @@ def cmd_profiles(_a: dict) -> str:
     return rs.ensure_standard_profiles(client())
 
 
+# ------------------------------------------------------------------ tool container
+def _gui():
+    import re_gui
+    return re_gui
+
+
+def cmd_gui_status(_a: dict) -> dict:
+    g = _gui()
+    if not _docker_up():
+        return {"state": "no-docker", "running": False, "url": g.URL}
+    return g.status()
+
+
+def cmd_gui_start(_a: dict) -> str:
+    g = _gui()
+    r = rs.ensure_docker()
+    if r not in ("ok", "started"):
+        raise RuntimeError(f"Docker: {r}")
+    _docker["t"] = 0.0
+    return g.start(log=lambda line: emit({"event": "gui", "line": str(line)}))
+
+
+def cmd_gui_stop(_a: dict) -> str:
+    return _gui().stop()
+
+
+def cmd_gui_windows(_a: dict) -> list:
+    g = _gui()
+    return g.windows() if g.running() else []
+
+
+def cmd_gui_raise(a: dict) -> str:
+    return _gui().raise_window(str(a.get("id") or ""))
+
+
+def cmd_gui_pin(a: dict) -> str:
+    return _gui().pin(str(a.get("tool") or ""))
+
+
 COMMANDS = {
     "hello": cmd_hello, "status": cmd_status, "preflight": cmd_preflight, "tasks": cmd_tasks,
     "task": cmd_task, "history": cmd_history, "inspect": cmd_inspect, "complete": cmd_complete,
     "show": cmd_show, "profiles": cmd_profiles,
+    "gui_status": cmd_gui_status, "gui_start": cmd_gui_start, "gui_stop": cmd_gui_stop,
+    "gui_windows": cmd_gui_windows, "gui_raise": cmd_gui_raise, "gui_pin": cmd_gui_pin,
 }
 
 
