@@ -6,8 +6,8 @@ for c in python3 python py; do
   command -v "$c" >/dev/null 2>&1 || continue
   args=(); [ "$c" = py ] && args=(-3)
   # the Windows Store stub "python3" exists but does not run: try it
-  if "$c" "${args[@]}" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
-    exe="$("$c" "${args[@]}" -c 'import sys; print(sys.executable)')"
+  if "$c" ${args[@]+"${args[@]}"} -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
+    exe="$("$c" ${args[@]+"${args[@]}"} -c 'import sys; print(sys.executable)')"
     command -v cygpath >/dev/null 2>&1 && exe="$(cygpath -u "$exe")"   # Git Bash on Windows
     echo "Python: $exe ($("$exe" --version 2>&1))"
     [ -n "${GITHUB_ENV:-}" ] && echo "PY=$exe" >> "$GITHUB_ENV"
