@@ -328,6 +328,12 @@ def state() -> str:
     return r.stdout.strip() if r.returncode == 0 else "missing"
 
 
+def container_hash() -> str:
+    """re-env.hash of the image the container runs (it keeps running an old one after a pull)."""
+    r = _run(["docker", "inspect", NAME, "--format", '{{index .Config.Labels "re-env.hash"}}'], timeout=15)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
 def running() -> bool:
     """Cheap check for the hooks: the start mark and the web port."""
     return MARK.is_file() and _port_open(VNC_PORT)
@@ -336,16 +342,21 @@ def running() -> bool:
 def status() -> dict:
     st = state()
     return {"state": st, "running": st == "running" and _port_open(VNC_PORT), "url": URL,
-            "mcp": _port_open(MCP_PORT), "image": bool(image_hash()), "outdated": image_hash() not in ("", context_hash())}
+            "mcp": _port_open(MCP_PORT), "image": bool(image_hash()),
+            "outdated": image_hash() not in ("", context_hash())
+            or (st == "running" and container_hash() not in ("", context_hash()))}
 
 
 def start(log=print) -> str:
     st = state()
-    if st == "running" and image_hash() == context_hash():
+    if st == "running" and container_hash() == context_hash():
         MARK.write_text(json.dumps({"url": URL, "t": time.time()}), encoding="utf-8")
         return "läuft schon"
-    if st != "missing":
-        _run(["docker", "rm", "-f", NAME], timeout=60)
+    if st != "missing":   # stopped, or running an older image
+        r = _run(["docker", "rm", "-f", NAME], timeout=90)
+        if r.returncode != 0 and state() != "missing":
+            raise RuntimeError("Der alte Tool-Container lässt sich nicht beenden (" + (r.stderr or r.stdout).strip()[-200:]
+                               + "). Docker Desktop neu starten, dann erneut versuchen.")
     if image_hash() != context_hash():
         if os.environ.get("RE_GUI_NO_PULL") or not pull(log):
             log("Baue re-env-gui hier (einmalig 10 bis 20 Minuten)")

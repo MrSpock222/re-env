@@ -1,6 +1,7 @@
 """The tool container (re_gui.py, gui-container/): paths and mounts per platform, the docker
 run line, the pin, workspace.py handing tools to the container, the window list parser and
 the pyghidra-mcp Windows-path patch. No Docker needed:  python -m unittest discover tests/python"""
+import contextlib
 import importlib.util
 import json
 import os
@@ -233,3 +234,54 @@ class RegistryTest(unittest.TestCase):
              mock.patch.object(re_gui, "_gh_login", return_value=False):
             self.assertFalse(re_gui.pull(log=lines.append))
         self.assertTrue(any("read:packages" in x for x in lines), lines)
+
+
+class OldContainerTest(unittest.TestCase):
+    """After a pull the container may still run the old image: start replaces it, status says so."""
+
+    def _env(self, st, running_hash, rm_ok=True):
+        calls = []
+
+        def run(args, timeout=30, **kw):
+            calls.append(args[:3])
+            if args[:3] == ["docker", "rm", "-f"]:
+                return subprocess.CompletedProcess(args, 0 if rm_ok else 1, "", "" if rm_ok else "did not receive an exit event")
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return calls, [mock.patch.object(re_gui, "state", return_value=st),
+                       mock.patch.object(re_gui, "context_hash", return_value="new"),
+                       mock.patch.object(re_gui, "image_hash", return_value="new"),
+                       mock.patch.object(re_gui, "container_hash", return_value=running_hash),
+                       mock.patch.object(re_gui, "_port_open", side_effect=[False, False, True]),
+                       mock.patch.object(re_gui, "_run", side_effect=run)]
+
+    def test_running_old_image_is_replaced(self):
+        calls, patches = self._env("running", "old")
+        with contextlib.ExitStack() as st:
+            for p in patches:
+                st.enter_context(p)
+            self.assertTrue(re_gui.start(log=lambda *_: None).startswith("gestartet"))
+        self.assertIn(["docker", "rm", "-f"], calls)
+
+    def test_running_current_image_stays(self):
+        calls, patches = self._env("running", "new")
+        with contextlib.ExitStack() as st:
+            for p in patches:
+                st.enter_context(p)
+            self.assertEqual(re_gui.start(log=lambda *_: None), "läuft schon")
+        self.assertNotIn(["docker", "rm", "-f"], calls)
+
+    def test_stuck_container_says_restart_docker(self):
+        calls, patches = self._env("running", "old", rm_ok=False)
+        with contextlib.ExitStack() as st:
+            for p in patches:
+                st.enter_context(p)
+            with self.assertRaisesRegex(RuntimeError, "Docker Desktop neu starten"):
+                re_gui.start(log=lambda *_: None)
+
+    def test_status_outdated_when_the_container_runs_an_old_image(self):
+        with mock.patch.object(re_gui, "state", return_value="running"), \
+             mock.patch.object(re_gui, "context_hash", return_value="new"), \
+             mock.patch.object(re_gui, "image_hash", return_value="new"), \
+             mock.patch.object(re_gui, "container_hash", return_value="old"), \
+             mock.patch.object(re_gui, "_port_open", return_value=True):
+            self.assertTrue(re_gui.status()["outdated"])
