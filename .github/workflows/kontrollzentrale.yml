@@ -109,10 +109,15 @@ jobs:
         continue-on-error: true
         with: { name: Kontrollzentrale-Windows, path: '${{ env.KZ_WIN_OUT }}/*', retention-days: 14 }
 
+  # Only the first server (runners with the label kz-image) builds the image: Docker's layer
+  # cache lives there, so a small change rebuilds only its layer. After a merge it uploads
+  # the image to ghcr.io (private); Mac and PC download it (re_gui.py pull) instead of
+  # building. All other jobs go to whichever runner of both servers is free.
   gui-container:
     name: Tool container (Docker, Ghidra Live, ImHex, DIE)
-    runs-on: ${{ vars.KZ_RUNNERS == 'github' && 'ubuntu-latest' || fromJSON('["self-hosted","Linux"]') }}
+    runs-on: ${{ vars.KZ_RUNNERS == 'github' && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","kz-image"]') }}
     timeout-minutes: 60
+    permissions: { contents: read, packages: write }
     defaults: { run: { working-directory: kontrollzentrale, shell: bash } }
     steps:
       - uses: actions/checkout@v4
@@ -127,6 +132,13 @@ jobs:
       # starts a container of its own and drives Ghidra Live, ImHex and DIE in it
       - name: Build and check the tool container
         run: '"$PY" ci/gui-smoke.py'
+        env: { GITHUB_TOKEN: '${{ github.token }}', RE_GUI_NO_PULL: '1' }   # always from source
+      - name: Upload the tool image (ghcr.io, private)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          "$PY" ../re_gui.py push
+          docker logout ghcr.io
         env: { GITHUB_TOKEN: '${{ github.token }}' }
       - uses: actions/upload-artifact@v4
         if: always()

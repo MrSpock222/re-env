@@ -180,3 +180,56 @@ class BridgeGuiTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RegistryTest(unittest.TestCase):
+    """The finished image from ghcr.io: start() fetches it before it builds anything."""
+
+    def test_hash_ignores_windows_line_endings(self):
+        src = re_gui._source_dir()
+        with tempfile.TemporaryDirectory() as t:
+            crlf = Path(t) / "gui-container"
+            crlf.mkdir()
+            for n in re_gui.CONTEXT_FILES:
+                (crlf / n).write_bytes((src / n).read_bytes().replace(b"\n", b"\r\n"))
+            want = re_gui.context_hash()
+            with mock.patch.object(re_gui, "_source_dir", return_value=crlf):
+                self.assertEqual(re_gui.context_hash(), want)
+
+    def _start(self, pulled: bool, env: dict | None = None):
+        calls = []
+        hashes = iter(["", "", "h"])
+        with mock.patch.dict(os.environ, env or {}), \
+             mock.patch.object(re_gui, "state", return_value="missing"), \
+             mock.patch.object(re_gui, "context_hash", return_value="h"), \
+             mock.patch.object(re_gui, "image_hash", side_effect=lambda: next(hashes, "h")), \
+             mock.patch.object(re_gui, "pull", side_effect=lambda log: calls.append("pull") or pulled), \
+             mock.patch.object(re_gui, "build", side_effect=lambda log: calls.append("build")), \
+             mock.patch.object(re_gui, "_port_open", side_effect=[False, False, True]), \
+             mock.patch.object(re_gui, "_run", return_value=subprocess.CompletedProcess([], 0, "", "")):
+            re_gui.start(log=lambda *_: None)
+        return calls
+
+    def test_start_downloads_instead_of_building(self):
+        self.assertEqual(self._start(pulled=True), ["pull"])
+
+    def test_start_builds_when_the_download_fails(self):
+        self.assertEqual(self._start(pulled=False), ["pull", "build"])
+
+    def test_ci_always_builds_from_source(self):
+        self.assertEqual(self._start(pulled=True, env={"RE_GUI_NO_PULL": "1"}), ["build"])
+
+    def test_pull_asks_for_the_package_scope_when_access_is_denied(self):
+        lines = []
+
+        class P:
+            def __init__(self, *a, **k):
+                self.stdout = iter(["Error response from daemon: denied\n"])
+
+            def wait(self):
+                return 1
+        with mock.patch.object(re_gui, "context_hash", return_value="h"), \
+             mock.patch.object(re_gui.subprocess, "Popen", P), \
+             mock.patch.object(re_gui, "_gh_login", return_value=False):
+            self.assertFalse(re_gui.pull(log=lines.append))
+        self.assertTrue(any("read:packages" in x for x in lines), lines)

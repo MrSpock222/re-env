@@ -565,7 +565,7 @@
     if (S.gui.starting) return;
     S.gui.starting = true;
     S.gui.err = '';
-    S.gui.line = S.gui.image ? 'Tool-Container startet …' : 'Tool-Container wird eingerichtet (einmalig 5 bis 15 Minuten) …';
+    S.gui.line = S.gui.image ? 'Tool-Container startet …' : 'Tool-Container wird eingerichtet (einmalig, meist ein paar Minuten) …';
     S.mon.sig = '';
     renderMonitor();
     addLines('jobs', [{ t: Date.now(), who: 'Tools', msg: S.gui.line, kind: 'sys' }]);
@@ -805,7 +805,7 @@
       if (G.starting) return [h('p', { class: 'big', text: 'Tool-Container startet' }), h('p', { class: 'hint', text: G.line || '' })];
       if (G.state === 'no-docker') return [h('p', { class: 'hint', text: 'Für Ghidra, ImHex und Detect It Easy in der App muss Docker laufen.' })];
       return [h('p', { class: 'hint', text: G.image ? 'Ghidra, ImHex und Detect It Easy können direkt hier in der App laufen.'
-        : 'Ghidra, ImHex und Detect It Easy können direkt hier in der App laufen. Das Einrichten dauert einmalig 5 bis 15 Minuten.' }),
+        : 'Ghidra, ImHex und Detect It Easy können direkt hier in der App laufen. Beim ersten Mal lädt die App das fertige Paket herunter (rund 2 GB).' }),
       h('button', { class: 'btn small', 'data-gui-start': '1' }, G.image ? 'Tools in der App starten' : 'Tools in der App einrichten'),
       ...(G.err ? [h('p', { class: 'hint warn-text', text: G.err })] : [])];
     };
