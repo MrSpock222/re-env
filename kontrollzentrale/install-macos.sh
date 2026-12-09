@@ -50,9 +50,12 @@ if ! command -v npm >/dev/null; then
 fi
 
 mkdir -p "$ROOT" "$APP_DIR"
-cp "$HERE/../control_bridge.py" "$ROOT/"
+# The bridge imports re_start.py from the suite: copy both, so the model list and the
+# start options always match this app (otherwise an older ~/re-env/re_start.py still
+# offers e.g. Fable).
+cp "$HERE/../control_bridge.py" "$HERE/../re_start.py" "$ROOT/"
 STAMP="$ROOT/versions-kontrollzentrale.txt"
-SUM="$(cd "$HERE" && find src build package.json package-lock.json ../control_bridge.py -type f -print0 | sort -z | xargs -0 shasum | shasum | cut -c1-16)"
+SUM="$(cd "$HERE" && find src build package.json package-lock.json ../control_bridge.py ../re_start.py -type f -print0 | sort -z | xargs -0 shasum | shasum | cut -c1-16)"
 if [ "$FORCE" = 0 ] && [ -d "$APP_DIR/Kontrollzentrale.app" ] && [ "$(cat "$STAMP" 2>/dev/null)" = "$SUM" ]; then
   say "aktuell ($SUM)"
 else

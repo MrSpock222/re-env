@@ -18,10 +18,12 @@ if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
 }
 
 New-Item -ItemType Directory -Force -Path $Root | Out-Null
-Copy-Item (Join-Path $Here '..\control_bridge.py') $Root -Force
+# The bridge imports re_start.py from the suite: copy both, so the model list and the
+# start options always match this app.
+Copy-Item (Join-Path $Here '..\control_bridge.py'), (Join-Path $Here '..\re_start.py') $Root -Force
 $Stamp = Join-Path $Root 'versions-kontrollzentrale.txt'
 $files = @(Get-ChildItem -Recurse -File (Join-Path $Here 'src'), (Join-Path $Here 'build')) +
-         @(Get-Item (Join-Path $Here 'package.json'), (Join-Path $Here 'package-lock.json'), (Join-Path $Here '..\control_bridge.py'))
+         @(Get-Item (Join-Path $Here 'package.json'), (Join-Path $Here 'package-lock.json'), (Join-Path $Here '..\control_bridge.py'), (Join-Path $Here '..\re_start.py'))
 $sha = [Security.Cryptography.SHA256]::Create()
 $all = ($files | Sort-Object FullName | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash }) -join ''
 $Sum = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($all))) -replace '-', '').Substring(0, 16)
