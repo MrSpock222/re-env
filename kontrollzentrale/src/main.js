@@ -341,6 +341,14 @@ function ipc() {
 }
 
 // ---------------------------------------------------------------- window
+// the tool container's screen (re_gui.py, noVNC on 127.0.0.1) is the only page besides ARTEX
+function guiUrl() {
+  return `http://127.0.0.1:${process.env.RE_GUI_PORT || 6080}/`;
+}
+function viewAllowed(url) {
+  return url.startsWith(artexUrl() + '/') || url === artexUrl() || url.startsWith(guiUrl());
+}
+
 function guardWebviews() {
   app.on('web-contents-created', (_e, contents) => {
     contents.on('will-attach-webview', (ev, prefs, params) => {
@@ -348,17 +356,17 @@ function guardWebviews() {
       prefs.nodeIntegration = false;
       prefs.contextIsolation = true;
       prefs.sandbox = true;
-      const ok = DEMO ? params.src.startsWith('file:') || params.src.startsWith('about:') : params.src.startsWith(artexUrl());
+      const ok = DEMO ? params.src.startsWith('file:') || params.src.startsWith('about:') : viewAllowed(params.src);
       if (!ok) ev.preventDefault();
     });
     if (contents.getType() === 'webview') {
       contents.setWindowOpenHandler(({ url }) => {
-        if (url.startsWith(artexUrl())) contents.loadURL(url);
+        if (viewAllowed(url)) contents.loadURL(url);
         else if (isUrl(url)) shell.openExternal(url);
         return { action: 'deny' };
       });
       contents.on('will-navigate', (ev, url) => {
-        if (!url.startsWith(artexUrl()) && !url.startsWith('about:')) {
+        if (!viewAllowed(url) && !url.startsWith('about:')) {
           ev.preventDefault();
           if (isUrl(url)) shell.openExternal(url);
         }

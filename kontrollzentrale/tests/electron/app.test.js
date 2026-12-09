@@ -5,6 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
+const http = require('http');
 const os = require('os');
 const path = require('path');
 const { _electron: electron } = require('playwright');
@@ -29,7 +30,11 @@ function fakeRoot() {
 test('the app starts, talks to the suite and fills the window', { timeout: 180000 }, async () => {
   const root = fakeRoot();
   // own settings dir: on a self-hosted runner the real app may be open, its lock and settings stay untouched
-  const env = { ...process.env, RE_ENV_HOME: root, KZ_USER_DATA: path.join(root, 'user-data'), KZ_NO_AUTOCHECK: '1', ARTEX_URL: 'http://127.0.0.1:9' };
+  // stand-in for the tool container's screen (re_gui.py serves noVNC's kz.html)
+  const gui = http.createServer((_q, r) => { r.setHeader('content-type', 'text/html'); r.end('<title>KZ GUI TEST</title><p>screen</p>'); });
+  await new Promise((r) => gui.listen(0, '127.0.0.1', r));
+  const guiPort = gui.address().port;
+  const env = { ...process.env, RE_ENV_HOME: root, KZ_USER_DATA: path.join(root, 'user-data'), KZ_NO_AUTOCHECK: '1', ARTEX_URL: 'http://127.0.0.1:9', RE_GUI_PORT: String(guiPort) };
   // Linux CI (server, xvfb): Chromium's sandbox needs a setuid helper or user namespaces
   const flags = process.env.KZ_NO_SANDBOX === '1' ? ['--no-sandbox'] : [];
   const opts = process.env.KZ_APP ? { executablePath: process.env.KZ_APP, args: flags, env } : { args: [...flags, APP_DIR], env };
@@ -90,9 +95,28 @@ test('the app starts, talks to the suite and fills the window', { timeout: 18000
       document.body.append(v);
     }));
     assert.ok(refused, 'webview to another site is not attached');
+    // the tool container's screen (its own port on 127.0.0.1) is allowed, other local ports are not
+    const shown = await win.evaluate((port) => new Promise((res) => {
+      const v = document.createElement('webview');
+      v.setAttribute('partition', 'persist:re-gui');
+      v.setAttribute('src', `http://127.0.0.1:${port}/kz.html`);
+      v.addEventListener('did-finish-load', () => v.executeJavaScript('document.title').then(res, () => res('no js')));
+      setTimeout(() => res('timeout'), 15000);
+      document.body.append(v);
+    }), guiPort);
+    assert.equal(shown, 'KZ GUI TEST', 'webview to the tool container is attached');
+    const otherPort = await win.evaluate((port) => new Promise((res) => {
+      const v = document.createElement('webview');
+      v.setAttribute('src', `http://127.0.0.1:${port + 1}/`);
+      v.addEventListener('did-start-loading', () => res(false));
+      setTimeout(() => res(true), 3000);
+      document.body.append(v);
+    }), guiPort);
+    assert.ok(otherPort, 'webview to another local port is not attached');
     assert.deepEqual(errors.filter((e) => !/ERR_CONNECTION_REFUSED|127\.0\.0\.1:9/.test(e)), []);
   } finally {
     await app.close();
+    gui.close();
   }
   assert.ok(!fs.existsSync(path.join(root, 'kz-embed')), 'kz-embed removed on quit');
 });
