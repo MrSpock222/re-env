@@ -65,7 +65,7 @@ jobs:
           grep -q 'lt 90' ../re-focus.sh
       - name: Build
         run: npx electron-builder ${{ matrix.dist }} --publish never
-        env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false', CSC_FOR_PULL_REQUEST: 'true' }
       - name: Signature (macOS, ad hoc)
         if: runner.os == 'macOS'
         run: |
