@@ -412,5 +412,15 @@ $ErrorActionPreference = 'Stop'
 if ($hookOk) { Say "workspace hook -> $Settings (turn off: create $Root\focus-off)" }
 else { Warn "workspace hook skipped: $Settings is not valid JSON" }
 
+# --- Global Claude Code instructions: every project knows this environment ----------------
+# claude_md.py writes claude-global.md into ~/.claude/CLAUDE.md between re-env markers (the
+# rest of the file stays; backup CLAUDE.md.re-env.bak). Off: create $Root\claude-md-off.
+Copy-Item (Join-Path $Here 'claude_md.py'), (Join-Path $Here 'claude-global.md') $Root -Force
+$ErrorActionPreference = 'Continue'
+$env:RE_ENV_HOME = $Root
+& $Py -I "$Root\claude_md.py" "$Root\claude-global.md"
+if ($LASTEXITCODE -ne 0) { Warn 'global CLAUDE.md not updated' }
+$ErrorActionPreference = 'Stop'
+
 Say "done. Root: $Root"
 Say 'Restart Claude Code so it loads the MCP servers (check with: claude mcp list).'
