@@ -542,14 +542,26 @@
     S.mon.busy = true;
     try {
       S.mon.sources = await kz.sources(true);
+      if (S.mon.errFromList) { S.mon.err = ''; S.mon.errFromList = false; }
     } catch (e) {
       S.mon.sources = [];
-      S.mon.err = e.message;
+      S.mon.err = monitorError(e);
+      S.mon.errFromList = true;
+      // macOS refuses the window list until Screen Recording is allowed: show that panel instead
+      if (S.platform === 'macos') S.screen = await kz.screenAccess().catch(() => S.screen);
     } finally {
       S.mon.busy = false;
     }
     chooseSource();
     renderMonitor();
+  }
+
+  function monitorError(e) {
+    const msg = String((e && e.message) || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+    if (S.platform === 'macos' && /Failed to get sources/i.test(msg)) {
+      return 'Keine Fensterliste: macOS braucht die Freigabe für Bildschirmaufnahme (danach die App neu starten).';
+    }
+    return `Fensterliste nicht verfügbar: ${msg}`;
   }
 
   function chooseSource() {
