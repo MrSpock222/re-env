@@ -47,6 +47,30 @@ test('busy run: status, task, agents, monitor and terminals', async () => {
   await page.close();
 });
 
+test('tool monitor: picks follow clicks, survive redraws, Automatisch returns to the agent', async () => {
+  const { page, errors } = await open('scene=busy&platform=macos');
+  const caption = () => page.textContent('#caption');
+  assert.match(await caption(), /CodeBrowser/, 'auto: the CodeBrowser, not the project window listed first');
+  await page.click('#strip .thumb[data-id="window:2"]');
+  assert.match(await caption(), /ImHex/);
+  await page.waitForTimeout(3500);   // a window poll and focus events later
+  assert.match(await caption(), /ImHex/, 'a manual pick stays');
+  await page.click('#strip .thumb[data-id="window:5"]');
+  assert.match(await caption(), /Ghidra: Live/, 'the exact window clicked, not the best Ghidra window');
+  await page.click('#channels button:has-text("Detect It Easy")');
+  assert.match(await caption(), /Detect It Easy/);
+  assert.equal(await page.locator('#channels button.on').textContent(), 'Detect It Easy');
+  // quick back and forth
+  for (const t of ['ImHex', 'Ghidra', 'Detect It Easy', 'ImHex']) await page.click(`#channels button:has-text("${t}")`);
+  await page.waitForTimeout(300);
+  assert.match(await caption(), /ImHex/);
+  await page.click('#channels button:has-text("Automatisch")');
+  assert.match(await caption(), /CodeBrowser/, 'Automatisch goes back to where the agent works');
+  assert.equal(await page.locator('#strip .thumb.on').getAttribute('data-id'), 'window:1');
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 test('windows layout shows the sandbox', async () => {
   const { page, errors } = await open('scene=busy&platform=windows');
   assert.match(await page.textContent('#suiteList'), /Sandbox/);

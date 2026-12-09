@@ -11,7 +11,7 @@ analysis in ARTEX (artex-claude) and stays in the middle while it runs.
                       auto: the agents start static and switch on what the goal needs
                       themselves (dynamic run, sandbox network for trusted files, more
                       tools), each step within the same limits, with the reason recorded
-      --model M       opus, sonnet, fable, haiku or a model id (default: ARTEX's default
+      --model M       opus, sonnet, mythos, haiku or a model id (default: ARTEX's default
                       profile, i.e. Opus)
       --effort E      low, medium, high, xhigh, max (default: your Claude Code setting)
       --name TEXT     task name (default: "<file> <mode> analysis")
@@ -112,13 +112,13 @@ DEFAULT_GOAL = (
 MODELS = {  # choice -> (model id, label)
     "opus": ("claude-opus-5-5", "Opus 5.5"),
     "sonnet": ("claude-sonnet-5-5", "Sonnet 5.5"),
-    "fable": ("claude-fable-5-2", "Fable 5.2"),
+    "mythos": ("claude-mythos-5-2", "Mythos 5.2"),  # Niklas' choice instead of Fable (2026-12-09)
     "haiku": ("claude-haiku-5-5", "Haiku 5.5"),
 }
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 # offered in the ARTEX console from the start
 STANDARD_PROFILES = [("opus", "medium"), ("opus", "high"), ("opus", "max"), ("sonnet", "medium"),
-                     ("sonnet", "high"), ("fable", "high"), ("haiku", "low")]
+                     ("sonnet", "high"), ("mythos", "high"), ("haiku", "low")]
 # Never targets of an ARTEX task from here (not Niklas' own; the Spool project's rule).
 BLOCKED_HOSTS = ("instagram.com", "facebook.com", "fbcdn.net", "cdninstagram.com", "meta.com",
                  "graph.facebook.com", "graph.instagram.com", "threads.net", "whatsapp.com")
@@ -856,7 +856,7 @@ def main() -> int:
     ap.add_argument("file", nargs="?")
     ap.add_argument("--goal")
     ap.add_argument("--mode", choices=["static", "dynamic", "auto"])
-    ap.add_argument("--model", help="opus, sonnet, fable, haiku or a model id")
+    ap.add_argument("--model", help="opus, sonnet, mythos, haiku or a model id")
     ap.add_argument("--effort", choices=EFFORTS)
     ap.add_argument("--profiles", action="store_true", help="create the model/effort profiles in ARTEX")
     ap.add_argument("--web", choices=["passive", "active", "auto"])

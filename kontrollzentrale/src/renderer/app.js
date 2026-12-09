@@ -53,7 +53,7 @@
     ['agents', 'Agenten'], ['protokoll', 'RE-Protokoll'], ['jobs', 'Analysen'], ['launcher', 'Launcher'], ['follow', 'Ghidra'],
   ];
   const MAX_LINES = 3000;
-  const DEFAULT_MODELS = [{ key: 'opus', label: 'Opus 5.5' }, { key: 'sonnet', label: 'Sonnet 5.5' }, { key: 'fable', label: 'Fable 5.2' }, { key: 'haiku', label: 'Haiku 5.5' }];
+  const DEFAULT_MODELS = [{ key: 'opus', label: 'Opus 5.5' }, { key: 'sonnet', label: 'Sonnet 5.5' }, { key: 'mythos', label: 'Mythos 5.2' }, { key: 'haiku', label: 'Haiku 5.5' }];
 
   const S = {
     hello: null, platform: 'macos', settings: {}, bridgeUp: false,
@@ -541,7 +541,16 @@
     }
     S.mon.busy = true;
     try {
-      S.mon.sources = await kz.sources(true);
+      // thumbnails cost a capture of every window: every third poll, or when the list changed
+      S.mon.tick = (S.mon.tick || 0) + 1;
+      const thumbs = S.mon.tick % 3 === 1 || !S.mon.sources.length;
+      const list = await kz.sources(thumbs);
+      if (!thumbs) {
+        const old = new Map(S.mon.sources.map((x) => [x.id, x.thumb]));
+        for (const x of list) x.thumb = old.get(x.id) || '';
+        if (list.some((x) => !old.has(x.id))) S.mon.tick = 0;   // new window: thumbnails next time
+      }
+      S.mon.sources = list;
       if (S.mon.errFromList) { S.mon.err = ''; S.mon.errFromList = false; }
     } catch (e) {
       S.mon.sources = [];
@@ -564,13 +573,30 @@
     return `Fensterliste nicht verfügbar: ${msg}`;
   }
 
+  // Which window of a tool to show: Ghidra has a project window and the CodeBrowser; the
+  // CodeBrowser (or the window already on screen) is the one people mean.
+  function rank(s) {
+    let r = 0;
+    if (s.id === S.mon.current) r += 4;
+    if (/CodeBrowser/i.test(s.name)) r += 2;
+    if (/Ghidra:\s|Project Window/i.test(s.name) && !/CodeBrowser/i.test(s.name)) r -= 1;
+    return r;
+  }
+  function bestOf(tool) {
+    const all = S.mon.sources.filter((s) => s.tool === tool);
+    return all.sort((a, b) => rank(b) - rank(a))[0] || null;
+  }
+
+  // Manual choice (pin) wins: a thumbnail pins that exact window, a channel button the tool.
+  // "Automatisch" follows the tool an agent works in, otherwise it stays where it is.
   function chooseSource() {
     const src = S.mon.sources;
+    const pin = S.mon.pin;
     let want = null;
-    if (S.mon.pin) want = src.find((s) => s.tool === S.mon.pin);
+    if (pin) want = (pin.id && src.find((s) => s.id === pin.id)) || bestOf(pin.tool);
     if (!want) {
       const lw = liveWindow() || (S.focus && S.focus.window);
-      want = (lw && src.find((s) => s.tool === lw)) || src.find((s) => s.id === S.mon.current) || src.find((s) => s.tool === 'ghidra') || src[0] || null;
+      want = (lw && bestOf(lw)) || src.find((s) => s.id === S.mon.current) || bestOf('ghidra') || src[0] || null;
     }
     const id = want ? want.id : null;
     if (id !== S.mon.current) {
@@ -579,13 +605,22 @@
     }
   }
 
+  function choose(pin) {
+    S.mon.pin = pin;
+    S.mon.sig = '';
+    chooseSource();
+    renderMonitor();
+  }
+
   async function attach(id) {
+    const gen = (S.mon.gen = (S.mon.gen || 0) + 1);   // only the newest request may show its picture
     const v = $('#video');
     if (S.mon.stream) {
       S.mon.stream.getTracks().forEach((t) => t.stop());
       S.mon.stream = null;
     }
     v.srcObject = null;
+    S.mon.capErr = '';
     if (!id) return;
     if (kz.capture) {   // preview / tests: a canvas stream
       v.srcObject = kz.capture(id);
@@ -596,30 +631,43 @@
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: false,
         video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: id, maxWidth: 2560, maxHeight: 1600, maxFrameRate: 20 } } });
-      if (S.mon.current !== id) { stream.getTracks().forEach((t) => t.stop()); return; }
+      if (gen !== S.mon.gen) { stream.getTracks().forEach((t) => t.stop()); return; }
       S.mon.stream = stream;
       v.srcObject = stream;
       await v.play().catch(() => {});
-      stream.getVideoTracks()[0].addEventListener('ended', () => { if (S.mon.current === id) { S.mon.current = null; pollSources(); } });
+      stream.getVideoTracks()[0].addEventListener('ended', () => {
+        if (gen === S.mon.gen) { S.mon.current = null; S.mon.sig = ''; pollSources(); }
+      });
     } catch (e) {
-      S.mon.err = e.message;
+      if (gen !== S.mon.gen) return;
+      S.mon.capErr = String(e.message || e);
+      S.mon.sig = '';
       renderMonitor();
     }
   }
 
+  // The monitor is redrawn on every window poll and focus event. Rebuilding buttons while the
+  // pointer is on them swallowed clicks, so nothing is rebuilt unless what it shows changed,
+  // and the buttons react on pointerdown (delegated, see wireMonitor).
   function renderMonitor() {
     const src = S.mon.sources;
     const cur = src.find((s) => s.id === S.mon.current);
     const lw = liveWindow();
+    const f = cur && S.focus && S.focus.window === cur.tool ? S.focus : null;
+    const pin = S.mon.pin;
+    const sig = JSON.stringify([src.map((s) => [s.id, s.name, s.tool, s.thumb ? s.thumb.length : 0]), S.mon.current, lw,
+      pin, S.screen, S.platform, S.mon.err, S.mon.capErr, f && [f.tool, f.target, f.select, f.file]]);
+    if (sig === S.mon.sig) return;
+    S.mon.sig = sig;
     // channel buttons
     const ch = $('#channels');
     ch.textContent = '';
-    ch.append(h('button', { class: S.mon.pin ? '' : 'on', title: 'Folgt automatisch dem Tool, in dem ein Agent gerade arbeitet', onclick: () => { S.mon.pin = null; chooseSource(); renderMonitor(); } }, 'Automatisch'));
+    ch.append(h('button', { class: pin ? '' : 'on', 'data-auto': '1', title: 'Folgt automatisch dem Tool, in dem ein Agent gerade arbeitet' }, 'Automatisch'));
     const seen = new Set();
     for (const s of src) {
       if (seen.has(s.tool)) continue;
       seen.add(s.tool);
-      ch.append(h('button', { class: `${S.mon.pin === s.tool ? 'on' : ''} ${lw === s.tool ? 'live' : ''}`, onclick: () => { S.mon.pin = s.tool; chooseSource(); renderMonitor(); } }, s.label));
+      ch.append(h('button', { class: `${pin && pin.tool === s.tool ? 'on' : ''} ${lw === s.tool ? 'live' : ''}`, 'data-tool': s.tool }, s.label));
     }
     // stage
     const stage = $('#stage');
@@ -639,6 +687,10 @@
           : 'Ghidra Live, ImHex und Detect It Easy erscheinen hier, sobald ein Agent sie benutzt.' }),
         ...(S.platform === 'windows' ? [h('button', { class: 'btn small', onclick: () => raise('sandbox') }, 'Sandbox öffnen')] : []));
       empty.hidden = false;
+    } else if (S.mon.capErr) {
+      empty.append(h('p', { class: 'big', text: 'Dieses Fenster lässt sich gerade nicht zeigen' }),
+        h('p', { class: 'hint warn-text', text: S.mon.capErr }));
+      empty.hidden = false;
     } else {
       empty.hidden = true;
     }
@@ -649,7 +701,6 @@
     if (cur) {
       if (lw === cur.tool) cap.append(h('span', { class: 'onair', text: 'LIVE' }));
       cap.append(h('span', { class: 'src', text: cur.name }));
-      const f = S.focus && S.focus.window === cur.tool ? S.focus : null;
       if (f) {
         const bits = [];
         if (f.tool && f.tool !== cur.tool) bits.push(f.tool);
@@ -661,14 +712,44 @@
       cap.hidden = false;
     } else cap.hidden = true;
     $('#btnRaise').disabled = !cur;
-    // thumbnail strip
+    // thumbnail strip: one per window, so two Ghidra windows can both be picked
     const strip = $('#strip');
     strip.textContent = '';
     for (const s of src) {
-      strip.append(h('button', { class: `thumb ${s.id === S.mon.current ? 'on' : ''} ${lw === s.tool ? 'live' : ''}`, title: s.name, onclick: () => { S.mon.pin = s.tool; chooseSource(); renderMonitor(); }, ondblclick: () => raise(s.tool) },
+      strip.append(h('button', { class: `thumb ${s.id === S.mon.current ? 'on' : ''} ${lw === s.tool ? 'live' : ''}`, title: s.name, 'data-id': s.id, 'data-tool': s.tool },
         s.thumb ? h('img', { src: s.thumb, alt: '' }) : h('div', { class: 'ph' }), h('span', { text: s.label })));
     }
     strip.hidden = src.length < 2;
+  }
+
+  function wireMonitor() {
+    // pointerdown: a redraw between press and release cannot eat the choice
+    $('#channels').addEventListener('pointerdown', (e) => {
+      const b = e.target.closest('button');
+      if (!b || e.button !== 0) return;
+      e.preventDefault();
+      choose(b.dataset.auto ? null : { tool: b.dataset.tool });
+    });
+    $('#strip').addEventListener('pointerdown', (e) => {
+      const b = e.target.closest('button.thumb');
+      if (!b || e.button !== 0) return;
+      e.preventDefault();
+      choose({ tool: b.dataset.tool, id: b.dataset.id });
+    });
+    $('#strip').addEventListener('dblclick', (e) => {
+      const b = e.target.closest('button.thumb');
+      if (b) raise(b.dataset.tool);
+    });
+    // keyboard: Enter / Space on a focused button
+    for (const sel of ['#channels', '#strip']) {
+      $(sel).addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        const b = e.target.closest('button');
+        if (!b) return;
+        e.preventDefault();
+        choose(b.dataset.auto ? null : b.dataset.id ? { tool: b.dataset.tool, id: b.dataset.id } : { tool: b.dataset.tool });
+      });
+    }
   }
 
   async function raise(tool) {
@@ -1049,6 +1130,7 @@
 
   // ---------------------------------------------------------------- events
   function wire() {
+    wireMonitor();
     $('#btnNew').addEventListener('click', () => openNew());
     $('#btnCheck').addEventListener('click', runPreflight);
     $('#btnDownCheck').addEventListener('click', runPreflight);
