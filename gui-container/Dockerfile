@@ -34,8 +34,8 @@ RUN test -n "$GHIDRA_URL" \
  && mv /opt/ghidra_*_PUBLIC /opt/ghidra
 
 ARG IMHEX_URL
-# the ImHex package does not name libcurl-gnutls among its dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends libcurl3t64-gnutls \
+# the ImHex package does not name libcurl-gnutls and GTK 3 (file dialogs) among its dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends libcurl3t64-gnutls libgtk-3-0t64 \
  && bash /opt/re-gui/install_pkg.sh "$IMHEX_URL" imhex
 ARG DIE_URL
 RUN bash /opt/re-gui/install_pkg.sh "$DIE_URL" die
