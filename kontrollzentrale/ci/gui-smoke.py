@@ -116,9 +116,10 @@ class Mcp:
         return "\n".join(c.get("text", "") for c in r.get("content", []))
 
 
-def shot(name: str, size: str = "") -> dict:
+def shot(name: str, size: str = "", action: str = "") -> dict:
     js = HERE / "gui-shot.js"
-    r = subprocess.run(["node", str(js), re_gui.URL, str(OUT / f"gui-{name}.png"), *([size] if size else [])],
+    extra = [size or "1400x860"] + ([action] if action else [])
+    r = subprocess.run(["node", str(js), re_gui.URL, str(OUT / f"gui-{name}.png"), *extra],
                        cwd=HERE.parent, capture_output=True, text=True, timeout=120,
                        env={**os.environ, "HOME": REAL_HOME})
     out = (r.stdout or r.stderr).strip()
@@ -180,6 +181,16 @@ def main() -> int:
         assert sz["fb"][0] >= 1280 and sz["fb"][1] >= 800, f"remote screen too small: {sz}"
         assert sz["shown"][0] <= sz["page"][0] + 1 and sz["shown"][1] <= sz["page"][1] + 1, f"picture cut off: {sz}"
         print(re_gui.show("die"))
+
+        step("clicks reach the tools through the page (not only the mouse moves)")
+        subprocess.run(["docker", "exec", "-d", re_gui.NAME, "sh", "-c", "xev -event button > /tmp/xev.log 2>&1"])
+        time.sleep(2)   # xev's window comes up maximized in front
+        shot("clicks", "800x500", "click")
+        log = subprocess.run(["docker", "exec", re_gui.NAME, "cat", "/tmp/xev.log"], capture_output=True, text=True).stdout
+        subprocess.run(["docker", "exec", re_gui.NAME, "pkill", "-x", "xev"])
+        presses, releases = log.count("ButtonPress"), log.count("ButtonRelease")
+        print(f"clicks: {presses} presses, {releases} releases")
+        assert presses >= 3 and releases >= 3, "clicks from the page do not reach the window:\n" + log[-800:]
 
         step("pin: the person's choice stays in front")
         re_gui.pin("die")

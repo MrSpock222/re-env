@@ -25,12 +25,8 @@
     </keybind>
   </keyboard>
   <mouse>
-    <context name="Frame">
-      <mousebind button="Left" action="Press">
-        <action name="Focus"/>
-        <action name="Raise"/>
-      </mousebind>
-    </context>
+    <!-- no plain-click binding in the "Frame" context: without a frame it covers the whole
+         window, and openbox then kept the clicks for itself (the tools never got them) -->
     <context name="Client">
       <mousebind button="Left" action="Press">
         <action name="Focus"/>
