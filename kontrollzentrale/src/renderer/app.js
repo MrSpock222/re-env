@@ -83,7 +83,11 @@
   }
 
   async function call(cmd, args, timeout) {
-    return kz.bridge(cmd, args, timeout);
+    try {
+      return await kz.bridge(cmd, args, timeout);
+    } catch (e) {
+      throw new Error(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
+    }
   }
 
   function confirmBox(title, text, yes) {
@@ -207,6 +211,7 @@
       const r = await call('preflight', {}, 15 * 60 * 1000);
       S.preflightOk = r.ok;
       S.preflightAt = Date.now();
+      if (S.settings.embedTools !== false && kz.focusSelf) kz.focusSelf();
       toast(r.ok ? 'Suite bereit.' : 'Suite nicht vollständig: Details links unter Suite.', r.ok ? 'ok' : 'err');
     } catch (e) {
       toast(`Suite-Prüfung: ${e.message}`, 'err');
@@ -529,6 +534,11 @@
 
   async function pollSources() {
     if (S.mon.busy) return;
+    // macOS: without Screen Recording there is nothing to see; ask once (the system dialog), then wait
+    if (S.platform === 'macos' && S.screen && S.screen !== 'granted') {
+      if (S.mon.asked) { renderMonitor(); return; }
+      S.mon.asked = true;
+    }
     S.mon.busy = true;
     try {
       S.mon.sources = await kz.sources(true);
@@ -1107,10 +1117,10 @@
           const r = runs[l.run];
           const who = `${ROLE[(r && r.role) || 'agent'] || 'Agent'} ${String(l.run).slice(0, 6)}`;
           const kind = { tool: 'call', result: 'res', text: 'text', error: 'err', done: 'ok', sys: 'sys' }[l.kind] || '';
-          return { t: Date.now(), who, msg: l.kind === 'tool' ? `› ${l.text}` : l.text, kind, run: l.run };
+          return { t: l.t || Date.now(), who, msg: l.kind === 'tool' ? `› ${l.text}` : l.text, kind, run: l.run };
         });
         addLines('agents', out);
-        const last = [...lines].reverse().find((l) => l.kind === 'tool' || l.kind === 'text');
+        const last = [...lines].reverse().find((l) => (l.kind === 'tool' || l.kind === 'text') && !l.old);
         if (last) {
           const r = runs[last.run];
           const who = `${ROLE[(r && r.role) || 'agent'] || 'Agent'}${r && r.task ? `, Task #${r.task}` : ''}`;

@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('kz', {
   download: (url) => ipcRenderer.invoke('kz:download', url),
   sources: (thumbs) => ipcRenderer.invoke('kz:sources', thumbs),
   screenAccess: () => ipcRenderer.invoke('kz:screen-access'),
+  focusSelf: () => ipcRenderer.invoke('kz:focus-self'),
   openScreenSettings: () => ipcRenderer.invoke('kz:open-screen-settings'),
   pick: (kind) => ipcRenderer.invoke('kz:pick', kind),
   openPath: (p) => ipcRenderer.invoke('kz:open-path', p),

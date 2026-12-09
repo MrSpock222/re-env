@@ -261,6 +261,15 @@ function ipc() {
   ipcMain.handle('kz:download', (_e, url) => download(String(url)));
   ipcMain.handle('kz:sources', (_e, thumbs) => sources(thumbs !== false));
   ipcMain.handle('kz:screen-access', () => screenAccess());
+  // after the suite check started Ghidra Live, the sandbox, ...: the app comes back to the front
+  ipcMain.handle('kz:focus-self', () => {
+    if (!win || win.isDestroyed()) return false;
+    if (win.isMinimized()) win.restore();
+    if (P.MAC) app.focus({ steal: true });
+    win.moveTop();
+    win.focus();
+    return true;
+  });
   ipcMain.handle('kz:open-screen-settings', () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'));
   ipcMain.handle('kz:pick', async (_e, kind) => {
     const r = await dialog.showOpenDialog(win, {

@@ -24,7 +24,9 @@ class FileTail extends EventEmitter {
     } catch {
       return;
     }
+    let backlog = false;
     if (this.pos === -1 || (this.ino !== null && st.ino !== this.ino && st.ino !== 0)) {
+      backlog = this.pos === -1;
       this.pos = Math.max(0, st.size - (this.pos === -1 ? this.backlog : 0));
       this.skipPartial = this.pos > 0;
       this.ino = st.ino;
@@ -55,7 +57,7 @@ class FileTail extends EventEmitter {
       this.skipPartial = false;
     }
     const out = lines.filter((l) => l.length);
-    if (out.length) this.emit('lines', out);
+    if (out.length) this.emit('lines', out, { backlog, mtime: st.mtimeMs });
   }
 }
 
@@ -141,6 +143,7 @@ class RunsWatcher extends EventEmitter {
       return;
     }
     const now = Date.now();
+    this._out = [];
     for (const id of names) {
       const stream = path.join(this.dir, id, 'stream.jsonl');
       let st;
@@ -153,7 +156,7 @@ class RunsWatcher extends EventEmitter {
       let r = this.runs.get(id);
       if (!r) {
         r = { id, tail: new FileTail(stream, { backlog: this.backlog }), meta: {}, last: st.mtimeMs, finished: false, tools: 0, lastAction: '' };
-        r.tail.on('lines', (lines) => this._lines(r, lines));
+        r.tail.on('lines', (lines, info) => this._lines(r, lines, info));
         this.runs.set(id, r);
       }
       r.meta = this._meta(id);
@@ -161,9 +164,11 @@ class RunsWatcher extends EventEmitter {
       r.tail.poll();
     }
     this.emit('runs', this.list());
+    if (this._out.length) this.emit('lines', this._out);
+    this._out = [];
   }
 
-  _lines(r, lines) {
+  _lines(r, lines, info = {}) {
     const out = [];
     for (const raw of lines) {
       let ev;
@@ -178,10 +183,10 @@ class RunsWatcher extends EventEmitter {
           r.lastAction = l.text;
         } else if (l.kind === 'text') r.lastAction = l.text;
         if (l.kind === 'done' || (l.kind === 'error' && ev.type === 'result')) r.finished = true;
-        out.push({ ...l, run: r.id });
+        out.push({ ...l, run: r.id, ...(info.backlog ? { old: true, t: info.mtime } : {}) });
       }
     }
-    if (out.length) this.emit('lines', out);
+    this._out.push(...out);
   }
 
   list() {
@@ -190,6 +195,7 @@ class RunsWatcher extends EventEmitter {
       .map((r) => {
         const m = r.meta || {};
         let state = m.state || (r.finished ? 'done' : now - r.last < 5 * 60 * 1000 ? 'running' : 'idle');
+        if (state === 'running' && now - r.last > 30 * 60 * 1000) state = 'idle'; // launcher gone, run.json never closed
         if (state === 'running' && r.finished) state = 'done';
         return {
           id: r.id, role: m.role || 'agent', task: m.task_id != null ? String(m.task_id) : '', slot: m.slot || '',
