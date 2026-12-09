@@ -88,7 +88,11 @@ test('a click into the monitor docks the real window, it follows the layout, Lö
   await page.mouse.down();
   await page.mouse.move(sp.x - 120, sp.y + 200, { steps: 6 });
   await page.mouse.up();
-  await page.waitForFunction(() => window.__dock && window.__dock.follows > 0, null, { timeout: 3000 });
+  // the follow runs every 400 ms and may catch the drag halfway: wait for the one at the end
+  await page.waitForFunction(() => {
+    const d = window.__dock; const r = document.querySelector('#stage').getBoundingClientRect();
+    return d && d.follows > 0 && Math.abs(d.stage.x - r.x) < 1;
+  }, null, { timeout: 3000 }).catch(() => {});
   const moved = await page.evaluate(() => window.__dock.stage);
   const box2 = await page.locator('#stage').boundingBox();
   assert.ok(Math.abs(moved.x - box2.x) < 1, 'follows to the new place');
