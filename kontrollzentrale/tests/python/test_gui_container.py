@@ -192,7 +192,7 @@ class RegistryTest(unittest.TestCase):
             crlf = Path(t) / "gui-container"
             crlf.mkdir()
             for n in re_gui.CONTEXT_FILES:
-                (crlf / n).write_bytes((src / n).read_bytes().replace(b"\n", b"\r\n"))
+                (crlf / n).write_bytes((src / n).read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
             want = re_gui.context_hash()
             with mock.patch.object(re_gui, "_source_dir", return_value=crlf):
                 self.assertEqual(re_gui.context_hash(), want)

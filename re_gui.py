@@ -36,6 +36,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import posixpath
 import re
 import shutil
 import socket
@@ -269,7 +270,7 @@ def to_container(path: str, win: bool = WIN, home: str | None = None) -> str | N
             return None
         return f"/host/{m.group(1).lower()}/" + m.group(2).replace("\\", "/")
     home = home or str(Path.home())
-    p = os.path.abspath(path)
+    p = posixpath.abspath(path)   # a POSIX host (also when tested on Windows)
     return p if p == home or p.startswith(home.rstrip("/") + "/") else None
 
 

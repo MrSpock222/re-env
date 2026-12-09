@@ -162,16 +162,18 @@ npm run test:electron      # the real app against a stand-in ~/re-env (KZ_APP=<b
 Browser preview without Electron: open `src/renderer/index.html?scene=busy&platform=windows`
 (`scene=empty|down`, `platform=macos|windows`).
 
-CI (`.github/workflows/kontrollzentrale.yml`) runs on Niklas' own Linux server, a
-self-hosted GitHub Actions runner (GitHub's own runners are paid and were stopped by billing
-in Dec 2026). There: logic, Python and UI tests, the packaged Linux app and the sources started
-under Xvfb with Playwright, and the Windows installer built in Docker
-(`electronuserland/builder:wine`; skipped with a warning when the server has no Docker).
-The Mac app is built and checked by `install-macos.sh` on the Mac itself. Repository variable
-`KZ_RUNNERS=github` (Settings > Secrets and variables > Actions > Variables) moves all jobs
-back to GitHub's runners and adds the macOS/Windows build and app test there.
+CI (`.github/workflows/kontrollzentrale.yml`) runs on GitHub's own runners: the repository
+is public, so they cost nothing, and code from pull requests never runs on a machine of
+ours. There: logic, Python and UI tests, the packaged Linux app and the sources started under
+Xvfb with Playwright, the tool container (built, driven, and after a merge uploaded to
+ghcr.io), and the build and app test on macOS and Windows (the Windows installer is built
+there natively; the Wine build in Docker only runs on self-hosted runners).
 
-Set up the server once (Debian/Ubuntu, normal user with sudo):
+Self-hosted runners (until Dec 2026, while the repository was private) are off. Do not use
+them for a public repository: anyone's pull request could run code on that machine. Only for
+a private copy: repository variable `KZ_RUNNERS=self-hosted` (Settings > Secrets and
+variables > Actions > Variables) moves the Linux jobs there. Set up such a server once
+(Debian/Ubuntu, normal user with sudo):
 
 ```bash
 git clone https://github.com/MrSpock222/re-env && cd re-env
