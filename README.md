@@ -103,6 +103,10 @@ self-hosted multi-agent console with sandboxes, scope rules and approval gates. 
 own or are allowed in writing to test. Install, Claude Code connection, updates and Docker
 notes: [docs/artex.md](docs/artex.md).
 
+To test the whole chain, [testtargets/vulnvault](testtargets/vulnvault/README.md) is a small,
+local, deliberately vulnerable program with a ready goal; the agents should find and exploit
+it in about 3 minutes.
+
 ## macOS
 
 ```bash
