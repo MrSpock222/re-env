@@ -65,5 +65,5 @@ printf 'note %s\nflag\nexec id\nquit\n' "$(python3 -c 'print("A"*64+"ADMN")')" |
 ```
 
 The flag is XOR-encoded (key 0x5a) in the binary, so `strings` alone does not show it.
-Longer notes (over about 100 bytes) run past the struct and the program aborts with a stack
-protector error when it exits.
+Longer notes (over about 100 bytes) run past the struct; on macOS the program then aborts with
+a stack protector error when it exits (the Linux builds have no stack canary).
