@@ -8,6 +8,11 @@ LOG=/tmp/re-gui
 mkdir -p "$LOG" "$HOME"
 export DISPLAY=:1
 
+# a restart of the container (Docker Desktop quit, reboot) keeps /tmp, so the X lock of the
+# last run would make Xvnc refuse to start ("Server is already active for display 1") and the
+# container loop-restart; nothing else runs here yet, so the lock is always stale
+rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
+
 # the screen; the app's noVNC page resizes it to the monitor (SetDesktopSize)
 Xvnc :1 -geometry "${W}x${H}" -depth 24 -SecurityTypes None -localhost yes -rfbport 5901 \
   -AcceptSetDesktopSize -AlwaysShared -desktop "re-env Tools" >"$LOG/xvnc.log" 2>&1 &
