@@ -375,6 +375,22 @@ try {
     else { Say "setup token: docker $($ComposeArgs -join ' ') logs artex | findstr /C:`"Setup token`"" }
   }
   Register-ArtexMcp
+  # Results and uploads in the Downloads folder (Niklas' wish 2026-12-15): Downloads\ARTEX-Tasks
+  # is a junction to ARTEX's task folders, so whatever the agents write is there at once. A link
+  # and not a mount: the agents and the sandbox get no access to Downloads. Off: delete the link.
+  try {
+    $downloads = (New-Object -ComObject Shell.Application).Namespace('shell:Downloads').Self.Path
+    if (-not $downloads) { $downloads = Join-Path $env:USERPROFILE 'Downloads' }
+    $tasks = Join-Path $Dir 'data\tasks'
+    New-Item -ItemType Directory -Force -Path $tasks | Out-Null
+    $link = Join-Path $downloads 'ARTEX-Tasks'
+    $item = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+    if ($item -and $item.LinkType -eq 'Junction' -and $item.Target -ne $tasks) { $item.Delete(); $item = $null }
+    if (-not $item -and (Test-Path -LiteralPath $downloads)) {
+      New-Item -ItemType Junction -Path $link -Target $tasks | Out-Null
+      Say "task folders in Downloads: $link"
+    }
+  } catch { Warn "could not create Downloads\ARTEX-Tasks: $_" }
   if (-not (Test-Path (Join-Path $Dir '.claude-mcp'))) {
     Say 'to let Claude Code drive ARTEX: set the console password, then run this script with -ConnectClaude'
   }

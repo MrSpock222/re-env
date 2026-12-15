@@ -108,6 +108,14 @@ instead, use the desktop icon **ARTEX per API** (`bash artex.sh --api --no-updat
 AI/ML API: `bash artex.sh --aimlapi` / `artex.ps1 -AimlApi`
 ([details](docs/artex.md#deepseek-v41-flash-through-aiml-api)).
 
+Results and uploads in your Downloads: `artex.sh` / `artex.ps1` (so every install and update)
+put a link **ARTEX-Tasks** into the Downloads folder (macOS symlink, Windows junction, also with
+a moved Downloads folder). It points to ARTEX's task folders (`~/re-env/artex/data/tasks/<id>/`),
+so everything the agents write and every uploaded target is there at once, with no `docker cp`
+and no ARTEX restart. It is a link and not a mount on purpose: the agents and their sandbox (which
+may run untrusted programs) get no access to your Downloads. Delete the link to turn it off; an
+update creates it again unless a file or folder of that name is there.
+
 To test the whole chain, [testtargets/vulnvault](testtargets/vulnvault/README.md) is a small,
 local, deliberately vulnerable program with a ready goal; the agents should find and exploit
 it in about 3 minutes.
