@@ -54,6 +54,14 @@ analysis in ARTEX (artex-claude) and stays in the middle while it runs.
       --authorized    confirms you own the target or have written permission to test it
                       (asked when started from the icon; required otherwise)
   python re_start.py --watch TASK_ID       stay in the middle of a running task
+  python re_start.py --api-setup [--new-api-key]
+                                           API mode (artex.sh --engine api / artex.ps1
+                                           -Engine api runs it): asks once for the
+                                           Anthropic API key (hidden input), checks it,
+                                           stores it in ~/re-env/artex-claude/anthropic-api-key
+                                           (readable by you only), puts it on the
+                                           "Anthropic API - <model> - <effort>" profiles
+                                           and makes "Anthropic API - Opus 5.5 - high" active
 
 What it makes sure of, in this order (Windows and macOS):
   1. Docker is running (starts Docker Desktop if needed)
@@ -74,6 +82,12 @@ Model and effort are ARTEX LLM profiles ("Claude Code - Opus 5.5 - high", ...): 
 gets the chosen profile, and the artex-claude launcher runs that task's agents with its
 model and effort. In the ARTEX console pick the same profiles under the task's LLM
 settings; write the mode (static/dynamic) into the task description there.
+
+API mode (engine "api" in ~/re-env/artex-claude/engine, set by artex.sh --engine api /
+artex.ps1 -Engine api): ARTEX runs "normally", its own agents call the Anthropic API with
+the key of the "Anthropic API - ..." profiles; there is no launcher, and the agents have
+only ARTEX's own tools (sandbox, Ghidra sidecar), not re-tools or Ghidra Live on the host.
+RE Start then skips the launcher check and gives tasks the "Anthropic API" profiles.
 """
 from __future__ import annotations
 
@@ -98,6 +112,8 @@ ARTEX_URL = os.environ.get("ARTEX_URL", "http://127.0.0.1:8787").rstrip("/")
 TASKS_DIR = ARTEX_DIR / "data" / "tasks"
 GHIDRA_URL = "http://127.0.0.1:8765/mcp"
 LAUNCHER_LOCK = ROOT / "artex-claude" / "launcher.lock"
+ENGINE_FILE = ROOT / "artex-claude" / "engine"            # claude | api | upstream (artex.sh / artex.ps1)
+API_KEY_FILE = ROOT / "artex-claude" / "anthropic-api-key"  # API mode only, readable by the user only
 AUTO_APPROVE_DIR = ROOT / "artex-claude" / "auto-approve"   # read by the artex-claude launcher
 APPROVALS_LOG = ROOT / "artex-claude" / "approvals.jsonl"
 DESKTOP = Path.home() / "Desktop"
@@ -230,7 +246,8 @@ def ensure_artex() -> str:
     if not (ARTEX_DIR / "docker-compose.claude.yml").is_file():
         return f"artex-claude is not installed in {ARTEX_DIR} (run artex.ps1 / artex.sh)"
     files = [a for f in COMPOSE if (ARTEX_DIR / f).is_file() for a in ("-f", f)]
-    r = run(["docker", "compose", *files, "up", "-d"], cwd=ARTEX_DIR, timeout=600)
+    env = dict(os.environ, ARTEX_ENGINE="api" if engine() == "api" else "claude-code")
+    r = run(["docker", "compose", *files, "up", "-d"], cwd=ARTEX_DIR, timeout=600, env=env)
     if r.returncode != 0:
         return "compose up failed: " + (r.stderr or r.stdout).strip()[-300:]
     return "started" if wait(artex_up, 180, 5) else "did not answer within 3 min"
@@ -262,7 +279,24 @@ def launcher_running() -> bool:
         f.close()
 
 
+def engine() -> str:
+    """ARTEX engine chosen with artex.sh / artex.ps1: claude (Claude Code launcher, default),
+    api (ARTEX's own agents on the Anthropic API) or upstream (original ARTEX release)."""
+    try:
+        e = ENGINE_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        e = ""
+    return e if e in ("claude", "api", "upstream") else "claude"
+
+
+def api_mode() -> bool:
+    """ARTEX's own agents call an LLM API (engine api or upstream): no launcher."""
+    return engine() in ("api", "upstream")
+
+
 def ensure_launcher() -> str:
+    if api_mode():
+        return "not needed (ARTEX runs per API)"
     if launcher_running():
         return "ok"
     if WIN:
@@ -378,7 +412,7 @@ CHECKS = [
 ]
 # re-checked while a task runs (cheap ones only)
 WATCHED = [("Docker", docker_up, ensure_docker), ("ARTEX", artex_up, ensure_artex),
-           ("artex-claude launcher", launcher_running, ensure_launcher),
+           ("artex-claude launcher", lambda: api_mode() or launcher_running(), ensure_launcher),
            ("Ghidra Live", lambda: http_up(GHIDRA_URL), ensure_ghidra)]
 
 
@@ -390,7 +424,8 @@ def preflight() -> bool:
             res = fn()
         except Exception as e:  # noqa: BLE001
             res = f"error: {e}"
-        good = res in ("ok", "started") or res.startswith(("workspace open", "workspace already", "macOS", "in der"))
+        good = res in ("ok", "started") or res.startswith(("workspace open", "workspace already", "macOS", "in der",
+                                                           "not needed"))
         say(f"  {'OK ' if good else ('!! ' if required else '-- ')} {name}: {res}")
         ok = ok and (good or not required)
     return ok
@@ -413,25 +448,142 @@ def api(c, method: str, path: str, body=None):
         return text
 
 
+def profile_prefix() -> str:
+    return "Anthropic API" if api_mode() else "Claude Code"
+
+
 def profile_name(model: str, effort: str) -> str:
     label = MODELS[model][1] if model in MODELS else model
-    return f"Claude Code - {label} - {effort or 'default effort'}"
+    return f"{profile_prefix()} - {label} - {effort or 'default effort'}"
+
+
+def read_api_key() -> str:
+    try:
+        return API_KEY_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
 
 
 def ensure_profile(c, model: str, effort: str, profiles: list | None = None) -> str:
     """ARTEX LLM profile for this model/effort (created when missing); returns its id.
-    Under artex-claude no profile ever calls an API: the launcher reads model and effort."""
+    Under artex-claude no profile ever calls an API: the launcher reads model and effort.
+    In API mode the profiles are "Anthropic API - ..." and carry the stored API key."""
     model_id = MODELS[model][0] if model in MODELS else model
     name = profile_name(model, effort)
     if profiles is None:
         profiles = (api(c, "GET", "/api/llm/profiles") or {}).get("profiles") or []
     for p in profiles:
         if p.get("name") == name or (p.get("model") == model_id and (p.get("reasoning_effort") or "") == effort
-                                     and str(p.get("name", "")).startswith("Claude Code")):
+                                     and str(p.get("name", "")).startswith(profile_prefix())):
             return str(p["id"])
-    r = api(c, "POST", "/api/llm/profiles", {"name": name, "format": "anthropic", "model": model_id,
-                                             "reasoning_effort": effort, "streaming": True})
+    body = {"name": name, "format": "anthropic", "model": model_id, "reasoning_effort": effort, "streaming": True}
+    if api_mode():
+        key = read_api_key()
+        if not key:
+            raise RuntimeError("no Anthropic API key stored: run artex.sh --engine api / artex.ps1 -Engine api")
+        body["api_key"] = key
+    r = api(c, "POST", "/api/llm/profiles", body)
     return str(r["id"])
+
+
+def check_api_key(key: str) -> str:
+    """'ok', 'invalid' or a network problem, from a model list call to the Anthropic API."""
+    req = urllib.request.Request("https://api.anthropic.com/v1/models?limit=1",
+                                 headers={"x-api-key": key, "anthropic-version": "2023-06-01"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return "ok" if r.status == 200 else f"HTTP {r.status}"
+    except urllib.error.HTTPError as e:
+        return "invalid" if e.code in (401, 403) else f"HTTP {e.code}"
+    except (urllib.error.URLError, OSError) as e:
+        return f"not reachable ({e})"
+
+
+def store_api_key(key: str) -> None:
+    API_KEY_FILE.parent.mkdir(parents=True, exist_ok=True)
+    if WIN:
+        API_KEY_FILE.write_text(key + "\n", encoding="utf-8")
+        # Readable by the current user only (like .claude-mcp).
+        run(["icacls", str(API_KEY_FILE), "/inheritance:r", "/grant:r",
+             f"{os.environ.get('USERNAME', '')}:(R,W)"], timeout=30)
+    else:
+        fd = os.open(API_KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(key + "\n")
+        os.chmod(API_KEY_FILE, 0o600)
+
+
+def api_setup(new_key: bool = False) -> int:
+    """API mode: Anthropic API key (asked once, hidden), "Anthropic API" profiles with it, and
+    "Anthropic API - Opus 5.5 - high" active. The key goes only to ARTEX and to the Anthropic API."""
+    import getpass  # noqa: PLC0415
+    if engine() != "api":
+        say("--api-setup is for API mode: run artex.sh --engine api / artex.ps1 -Engine api")
+        return 1
+    key = "" if new_key else read_api_key()
+    if not key:
+        if not sys.stdin.isatty():
+            say(f"no Anthropic API key in {API_KEY_FILE}: start this once in a terminal to enter it")
+            return 1
+        print("Anthropic API key for ARTEX (console.anthropic.com -> API Keys; starts with sk-ant-).")
+        print("Hidden input. Stored only on this computer and in ARTEX.")
+        for _ in range(3):
+            key = getpass.getpass("API key: ").strip()
+            if not key:
+                continue
+            res = check_api_key(key)
+            if res == "ok":
+                break
+            if res == "invalid":
+                say("the Anthropic API refused this key (401/403); try again")
+                key = ""
+                continue
+            say(f"could not check the key ({res}); storing it anyway")
+            break
+        if not key:
+            say("no valid key entered; ARTEX keeps running, but its agents cannot work yet")
+            return 1
+        store_api_key(key)
+        say(f"API key stored in {API_KEY_FILE} (readable by you only)")
+    c = client()
+    profiles = (api(c, "GET", "/api/llm/profiles") or {}).get("profiles") or []
+    made = 0
+    for m, e in STANDARD_PROFILES:
+        name = profile_name(m, e)
+        old = next((p for p in profiles if p.get("name") == name), None)
+        body = {"name": name, "format": "anthropic", "model": MODELS[m][0], "reasoning_effort": e,
+                "streaming": True, "api_key": key}
+        if old:
+            # keeps its settings, sets the current key
+            body = {k: v for k, v in old.items() if k not in ("is_default", "api_key_hint")}
+            body.update(id=int(old["id"]), api_key=key, streaming=True)
+        else:
+            made += 1
+        api(c, "POST", "/api/llm/profiles", body)
+    profiles = (api(c, "GET", "/api/llm/profiles") or {}).get("profiles") or []
+    active = next((p for p in profiles if p.get("is_default")), None)
+    if not active or not str(active.get("name", "")).startswith("Anthropic API"):
+        want = next(p for p in profiles if p.get("name") == profile_name("opus", "high"))
+        api(c, "POST", "/api/llm/profiles/active", {"id": int(want["id"])})
+        say(f"active ARTEX profile: {want['name']}")
+    else:
+        say(f"active ARTEX profile: {active['name']}")
+    say(f"Anthropic API profiles: {made} new, {len(STANDARD_PROFILES) - made} updated with the key")
+    active = next((p for p in (api(c, "GET", "/api/llm/profiles") or {}).get("profiles") or [] if p.get("is_default")), None)
+    if active:  # one small request from ARTEX to the Anthropic API with the active profile
+        st, text = c.request("POST", "/api/llm/test", {"profile_id": int(active["id"])})
+        try:
+            res = json.loads(text)
+        except ValueError:
+            res = {"ok": False, "error": text[:300]}
+        if st < 300 and res.get("ok"):
+            say(f"API test from ARTEX ({active['name']}): ok")
+        else:
+            say(f"API test from ARTEX ({active['name']}) failed: {str(res.get('error') or text)[:300]}")
+            if "401" in str(res.get("error")):
+                say("the key is wrong or revoked: bash artex.sh --api --new-api-key / artex.ps1 -Api -NewApiKey")
+            return 1
+    return 0
 
 
 def ensure_standard_profiles(c) -> str:
@@ -531,7 +683,7 @@ def web_main(a, url: str) -> int:
                 return 1
             scope += [h for h in extra if h not in scope]
         model = ask("Model", list(MODELS), "opus")
-        effort = ask("Effort", EFFORTS, "Claude Code setting")
+        effort = ask("Effort", EFFORTS, "ARTEX profile default" if api_mode() else "Claude Code setting")
         if effort not in EFFORTS:
             effort = ""
     if not goal or goal == "full web security assessment":
@@ -735,10 +887,14 @@ def copy_previous(tid: str, runs: list[dict]) -> None:
 def create_task(c, file: Path, goal: str, name: str, mode: str = "static", profile_id: str = "",
                 own_net: bool = False, scope: list[str] | None = None, auto_approve: bool = False,
                 history: list[dict] | None = None, trusted: bool = False, extras: list[Path] | None = None) -> str:
-    desc = (f"Reverse-engineering analysis ({mode}) of {file.name}. In the sandbox it is /workspace/{file.name}; "
-            f"on the operator's host the same file is {TASKS_DIR}{os.sep}<task id>{os.sep}{file.name} (the original: {file}), "
-            "readable by the host tools re-tools (file_info, detect_it_easy, strings, floss, capa, yara_scan, entropy_map, "
-            "find_embedded, hexdump, radare2) and Ghidra Live. " + MODE_TEXT[mode])
+    if api_mode():  # ARTEX's own agents: no host tools (re-tools, Ghidra Live) in this mode
+        desc = (f"Reverse-engineering analysis ({mode}) of {file.name}. In the sandbox it is /workspace/{file.name} "
+                f"(the operator's original: {file}). Use ARTEX's own tools (sandbox, Ghidra). " + MODE_TEXT[mode])
+    else:
+        desc = (f"Reverse-engineering analysis ({mode}) of {file.name}. In the sandbox it is /workspace/{file.name}; "
+                f"on the operator's host the same file is {TASKS_DIR}{os.sep}<task id>{os.sep}{file.name} (the original: {file}), "
+                "readable by the host tools re-tools (file_info, detect_it_easy, strings, floss, capa, yara_scan, entropy_map, "
+                "find_embedded, hexdump, radare2) and Ghidra Live. " + MODE_TEXT[mode])
     extras = [x for x in (extras or []) if x.is_file() and x.name != file.name]
     if extras:
         desc += (f" The operator added {len(extras)} more file(s) that belong to it, next to it in the same folder "
@@ -885,6 +1041,9 @@ def main() -> int:
     ap.add_argument("--model", help="opus, sonnet, mythos, haiku or a model id")
     ap.add_argument("--effort", choices=EFFORTS)
     ap.add_argument("--profiles", action="store_true", help="create the model/effort profiles in ARTEX")
+    ap.add_argument("--api-setup", action="store_true",
+                    help="API mode: store the Anthropic API key and set up the Anthropic API profiles")
+    ap.add_argument("--new-api-key", action="store_true", help="with --api-setup: ask for the key again")
     ap.add_argument("--web", choices=["passive", "active", "auto"])
     ap.add_argument("--scope", action="append")
     ap.add_argument("--authorized", action="store_true")
@@ -909,6 +1068,14 @@ def main() -> int:
             return 1
         say(f"task {a.complete} is done now; its findings, facts, files and report stay")
         return 0
+    if a.api_setup:
+        try:
+            return api_setup(a.new_api_key)
+        except Exception as e:  # noqa: BLE001
+            say(f"API setup failed: {e}")
+            return 1
+    if api_mode():
+        say(f"ARTEX engine: {engine()} (ARTEX's own agents call the LLM API; no Claude Code launcher)")
     if a.no_preflight:
         say("suite check skipped (--no-preflight)")
     elif not preflight():
@@ -946,7 +1113,7 @@ def main() -> int:
         goal = ask("What should be found out? (task / goal)", None, "full security assessment")
         mode = ask("Mode (auto = the agents decide what the goal needs)", ["static", "dynamic", "auto"], "static")
         model = ask("Model", list(MODELS), "opus")
-        effort = ask("Effort", EFFORTS, "Claude Code setting")
+        effort = ask("Effort", EFFORTS, "ARTEX profile default" if api_mode() else "Claude Code setting")
         if effort not in EFFORTS:
             effort = ""
         if not a.own:

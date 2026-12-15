@@ -9,9 +9,11 @@
     - Python venv (via uv): Detect It Easy, capa (+ rules), FLOSS, YARA, LIEF, r2pipe, Frida
     - GUI tools: Detect It Easy, x64dbg, radare2, ImHex, Process Monitor, Process Explorer
   Registers the Claude Code MCP servers "re-tools", "ghidra" and "ghidra-live"
-  (existing entries are kept unless -Force) and puts two launchers on the desktop:
+  (existing entries are kept unless -Force) and puts launchers on the desktop:
     "Ghidra Live (Claude).cmd"   Ghidra window that Claude drives over MCP (live mode)
     "Claude RE-Protokoll.cmd"    live log of every re-tools call
+    "ARTEX per API.cmd"          ARTEX with its own agents on the Anthropic API (API key)
+    "ARTEX per Claude Code.cmd"  ARTEX back on Claude Code (artex-claude launcher)
 
   -Update brings an existing install to the latest releases (update-windows.ps1 calls it):
   Ghidra (checked against the SHA-256 in its release notes), the Python tools, capa rules
@@ -379,6 +381,29 @@ title RE Start (Claude)
 rem Checks and starts the whole suite (Docker, ARTEX, launcher, re-tools, Ghidra Live,
 rem workspace, log window). Drop a file on this icon, or start it and type a file or URL.
 "$Py" "$Root\re_start.py" %*
+pause
+"@
+
+# ARTEX mode switch: per Anthropic API (ARTEX's own agents, key asked the first time) or per
+# Claude Code (artex-claude launcher, the default). Same build, data and port; artex.ps1 -NoUpdate.
+Write-Utf8 "$Desktop\ARTEX per API.cmd" @"
+@echo off
+chcp 65001 >nul
+title ARTEX per API
+rem Starts ARTEX "normally": its own agents call the Anthropic API with your API key (asked
+rem the first time, stored in $Root\artex-claude\anthropic-api-key). The Claude Code launcher
+rem stops. Back: "ARTEX per Claude Code". New key: artex.ps1 -Api -NewApiKey
+powershell -NoProfile -ExecutionPolicy Bypass -File "$Here\artex.ps1" -Root "$Root" -Api -NoUpdate
+if not errorlevel 1 start "" http://localhost:8787
+pause
+"@
+Write-Utf8 "$Desktop\ARTEX per Claude Code.cmd" @"
+@echo off
+chcp 65001 >nul
+title ARTEX per Claude Code
+rem Switches ARTEX back to artex-claude: the launcher runs every agent on Claude Code.
+powershell -NoProfile -ExecutionPolicy Bypass -File "$Here\artex.ps1" -Root "$Root" -Engine claude -NoUpdate
+if not errorlevel 1 start "" http://localhost:8787
 pause
 "@
 

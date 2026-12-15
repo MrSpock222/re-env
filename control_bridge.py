@@ -125,7 +125,8 @@ def cmd_status(_a: dict) -> dict:
     parts = [
         {"key": "docker", "name": "Docker", "ok": _docker_up()},
         {"key": "artex", "name": "ARTEX", "ok": artex, "detail": rs.ARTEX_URL},
-        {"key": "launcher", "name": "Claude-Launcher", "ok": rs.launcher_running()},
+        ({"key": "launcher", "name": "ARTEX per API", "ok": True, "detail": "kein Claude-Launcher nötig"}
+         if rs.api_mode() else {"key": "launcher", "name": "Claude-Launcher", "ok": rs.launcher_running()}),
         {"key": "retools", "name": "re-tools", "ok": (rs.ROOT / "re_mcp.py").is_file()
          and _retools["res"] in ("ok", "noch nicht geprüft"),
          "detail": _retools["res"] if _retools["res"] != "ok" else "Selbsttest ok"},

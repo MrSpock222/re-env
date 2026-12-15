@@ -12,17 +12,28 @@
 #   - starts the Claude Code launcher (claude/launcher.py) as the LaunchAgent
 #     com.re-env.artex-claude-launcher (at login, restarted if it stops): pressing Start in
 #     the ARTEX console then runs every planner/worker on Claude Code, live in the console
+# Engine "api" (--api): ARTEX "normally" per Anthropic API, from the same artex-claude build,
+#   database and port as "claude" (so switching keeps every task): ARTEX_ENGINE=api, the
+#   launcher is stopped and removed, and ARTEX's own agents call the Anthropic API with an LLM
+#   profile. The first time it asks for the API key (hidden input, re_start.py --api-setup),
+#   stores it in ~/re-env/artex-claude/anthropic-api-key (mode 600) and puts it on the
+#   "Anthropic API - <model> - <effort>" profiles ("... Opus 5.5 - high" becomes active).
+#   --new-api-key asks again. Back to Claude Code: --engine claude. The Claude subscription
+#   is never used as an API key.
 # Engine "upstream": the original ARTEX release with prebuilt GHCR images; its agents need an
 #   LLM profile (API key) in ARTEX.
 # The engine choice is remembered in ~/re-env/artex-claude/engine; the nightly re-env update
-# runs this script again with the same engine.
+# runs this script again with the same engine. --no-update only switches/starts (no git
+# pull, upstream merge or image build, unless the images are missing): the desktop icons
+# "ARTEX per API" and "ARTEX per Claude Code" use it.
 #
 # Both: writes .env once (random PostgreSQL password and runner token), waits for
 # http://127.0.0.1:8787/api/health, prints the one-time setup token on a fresh install and
 # registers the Claude Code MCP server "artex" (artex_mcp.py). --connect-claude asks once for
 # the console password (hidden input), checks it and stores it in ~/re-env/artex/.claude-mcp
 # (mode 600); the launcher uses the same file.
-# Usage: bash artex.sh [--engine claude|upstream] [--tag vX.Y.Z] [--stop] [--connect-claude]
+# Usage: bash artex.sh [--engine claude|api|upstream | --api] [--new-api-key] [--no-update]
+#                      [--tag vX.Y.Z] [--stop] [--connect-claude]
 set -euo pipefail
 
 ROOT="${RE_ENV_HOME:-$HOME/re-env}"
@@ -34,10 +45,11 @@ FORK_REPO=https://github.com/MrSpock222/artex-claude.git
 LABEL=com.re-env.artex-claude-launcher
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 PY="$ROOT/venv/bin/python"
-ENGINE=""; TAG=""; STOP=0; CONNECT=0
+ENGINE=""; TAG=""; STOP=0; CONNECT=0; NEWKEY=0; NOUPDATE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --engine) ENGINE="$2"; shift ;; --tag) TAG="$2"; shift ;; --stop) STOP=1 ;; --connect-claude) CONNECT=1 ;;
+    --api) ENGINE=api ;; --new-api-key) NEWKEY=1 ;; --no-update) NOUPDATE=1 ;;
     *) echo "unknown option $1"; exit 2 ;;
   esac
   shift
@@ -59,7 +71,7 @@ mkdir -p "$STATE_DIR"
 if [ -z "$ENGINE" ]; then
   ENGINE="$(head -n1 "$ENGINE_FILE" 2>/dev/null | tr -d '[:space:]' || true)"
 fi
-case "$ENGINE" in claude|upstream) ;; *) ENGINE=claude ;; esac
+case "$ENGINE" in claude|api|upstream) ;; *) ENGINE=claude ;; esac
 printf '%s\n' "$ENGINE" > "$ENGINE_FILE"
 
 if [ "$ENGINE" = upstream ]; then
@@ -68,6 +80,8 @@ else
   COMPOSE=(docker compose -f docker-compose.yml -f docker-compose.desktop.yml)
   if [ -f "$DIR/docker-compose.ghidra.yml" ]; then COMPOSE+=(-f docker-compose.ghidra.yml); fi
   COMPOSE+=(-f docker-compose.claude.yml)
+  # The same build runs both ways: Claude Code launcher, or ARTEX's own agents per API.
+  if [ "$ENGINE" = api ]; then export ARTEX_ENGINE=api; else export ARTEX_ENGINE=claude-code; fi
 fi
 
 # --- Claude Code launcher (LaunchAgent) ----------------------------------------------------------
@@ -128,6 +142,17 @@ fi
 
 # --- Claude Code MCP server "artex" -----------------------------------------------------------
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# API mode: key and "Anthropic API" profiles in ARTEX (asks for the key the first time).
+api_setup() {
+  [ -x "$PY" ] || { warn "no re-env venv: run install-macos.sh first, then: bash artex.sh --api"; return 0; }
+  if [ ! -f "$DIR/.claude-mcp" ]; then
+    warn "API setup needs the console password: set it at http://localhost:8787, then run: bash artex.sh --connect-claude"
+    return 0
+  fi
+  local rs="$HERE/re_start.py"; [ -f "$rs" ] || rs="$ROOT/re_start.py"
+  local extra=(); [ "$NEWKEY" = 1 ] && extra=(--new-api-key)
+  "$PY" "$rs" --api-setup "${extra[@]+"${extra[@]}"}" || warn "API setup not finished; run again: bash artex.sh --api --new-api-key"
+}
 register_mcp() {
   cp "$HERE/artex_mcp.py" "$ROOT/"
   [ -x "$PY" ] || { warn "no re-env venv: run install-macos.sh first, then this again for the MCP server"; return 0; }
@@ -150,6 +175,7 @@ if [ "$CONNECT" = 1 ]; then
   PW=""; BODY=""
   register_mcp
   if [ "$ENGINE" = claude ]; then start_launcher; fi
+  if [ "$ENGINE" = api ]; then api_setup; fi
   say "password stored in $DIR/.claude-mcp; Claude Code can use ARTEX after a restart"
   exit 0
 fi
@@ -157,8 +183,17 @@ fi
 mkdir -p "$ROOT"
 FRESH=0
 [ -d "$DIR/.git" ] || FRESH=1
+# --no-update: only switch the engine and start, when the artex-claude build is already there.
+QUICK=0
+if [ "$NOUPDATE" = 1 ] && [ "$FRESH" = 0 ] && [ "$ENGINE" != upstream ] \
+   && [ "$(git -C "$DIR" remote get-url origin 2>/dev/null)" = "$FORK_REPO" ] \
+   && docker image inspect artex-claude:local >/dev/null 2>&1; then
+  QUICK=1
+fi
 
-if [ "$ENGINE" = claude ]; then
+if [ "$QUICK" = 1 ]; then
+  say "artex-claude $(git -C "$DIR" rev-parse --short HEAD) (no update: --no-update)"
+elif [ "$ENGINE" != upstream ]; then
   # --- checkout: our fork on main, upstream as second remote -------------------------------------
   if [ "$FRESH" = 1 ]; then
     say "clone $FORK_REPO"
@@ -211,11 +246,15 @@ if [ ! -f "$DIR/.env" ]; then
   set_env ARTEX_RUNNER_TOKEN "$(openssl rand -hex 32)"
   say ".env created (random database password and runner token)"
 fi
-if [ "$ENGINE" = upstream ]; then set_env ARTEX_IMAGE_TAG "${TAG#v}"; fi
+if [ "$ENGINE" = upstream ]; then set_env ARTEX_IMAGE_TAG "${TAG#v}"; else set_env ARTEX_ENGINE "$ARTEX_ENGINE"; fi
 
 # --- images and start ------------------------------------------------------------------------
 cd "$DIR"
-if [ "$ENGINE" = claude ]; then
+# API mode: no Claude Code launcher (it only works with ARTEX_ENGINE=claude-code).
+if [ "$ENGINE" = api ]; then unregister_launcher; fi
+if [ "$QUICK" = 1 ]; then
+  :
+elif [ "$ENGINE" != upstream ]; then
   if [ -x "$PY" ]; then
     say "checking for a new upstream ARTEX release (claude/update.py)"
     set +e
@@ -244,7 +283,7 @@ for _ in $(seq 60); do
   if curl -fsS -m 3 http://127.0.0.1:8787/api/health 2>/dev/null | grep -q '"ok":true'; then OK=1; break; fi
   sleep 2
 done
-if [ "$OK" = 1 ]; then say "running ($ENGINE engine) -> http://localhost:8787"
+if [ "$OK" = 1 ]; then say "running ($ENGINE engine$([ "$ENGINE" = api ] && echo ': ARTEX agents call the Anthropic API')) -> http://localhost:8787"
 else warn "no answer from http://127.0.0.1:8787/api/health yet; check: ${COMPOSE[*]} logs --tail=120 artex"; fi
 if [ "$FRESH" = 1 ]; then
   TOKEN=""
@@ -259,6 +298,7 @@ fi
 register_mcp
 [ -f "$DIR/.claude-mcp" ] || say "to let Claude Code drive ARTEX: set the console password, then run: bash artex.sh --connect-claude"
 if [ "$ENGINE" = claude ]; then start_launcher; fi
+if [ "$ENGINE" = api ] && [ "$OK" = 1 ]; then api_setup; fi
 # Images that are no longer used.
 KEEP='^$'
 if [ "$ENGINE" = upstream ]; then KEEP=":${TAG#v}\$"; fi

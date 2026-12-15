@@ -51,6 +51,40 @@ switches back to the original ARTEX release (prebuilt GHCR images); its agents t
 LLM profile (API key) under **System, LLM**. The choice is remembered in
 `~/re-env/artex-claude/engine`.
 
+### ARTEX per API (switch, Windows and macOS)
+
+ARTEX can also run "normally", the way upstream does it: its own agents call the Anthropic API
+with an API key, without the Claude Code launcher. It is the same artex-claude build, database,
+port and data, so tasks and findings stay when you switch. Only one mode runs at a time.
+
+| | macOS | Windows |
+|---|---|---|
+| Desktop icon | **ARTEX per API** / **ARTEX per Claude Code** | **ARTEX per API** / **ARTEX per Claude Code** |
+| Command | `bash artex.sh --api --no-update` | `artex.ps1 -Api -NoUpdate` |
+| Back to Claude Code | `bash artex.sh --engine claude --no-update` | `artex.ps1 -Engine claude -NoUpdate` |
+| Other API key | `bash artex.sh --api --new-api-key` | `artex.ps1 -Api -NewApiKey` |
+
+What the switch to API mode does:
+
+- writes `ARTEX_ENGINE=api` to `~/re-env/artex/.env` and `api` to `~/re-env/artex-claude/engine`
+  (the nightly update keeps the mode), stops and removes the Claude Code launcher and recreates
+  the ARTEX container (a few seconds with `--no-update` / `-NoUpdate`, which skips git pull,
+  upstream merge and image build; without it the script also updates)
+- the first time, `re_start.py --api-setup` asks for the Anthropic API key (hidden input),
+  checks it against the API and stores it in `~/re-env/artex-claude/anthropic-api-key`
+  (readable by you only, never in a repository). It puts the key on the LLM profiles
+  "Anthropic API - <model> - <effort>" (same set as the Claude Code profiles), makes
+  "Anthropic API - Opus 5.5 - high" the active profile and lets ARTEX send one test request
+- RE Start and the Kontrollzentrale follow the mode: no launcher check ("ARTEX per API"), new
+  tasks get the "Anthropic API" profiles, and the task text does not promise the host tools
+  (re-tools, Ghidra Live), which only the launcher gives the agents. ARTEX's own tools (sandbox,
+  Ghidra sidecar) work as usual.
+
+The Claude subscription is never used as an API key; API mode bills the API key. Opus is the
+default, because the safeguards of other models refused parts of ARTEX's pentest prompt before.
+Switching back with "ARTEX per Claude Code" sets `ARTEX_ENGINE=claude-code`, starts the
+launcher again and ignores the API key (the profiles keep it for the next switch).
+
 On Docker Desktop the original desktop overlay breaks sandbox Bash (`chdir to cwd
 ("/workspace/i<N>") ... no such file`): ARTEX creates run directories in a volume while the
 runner mounts the host `./data/tasks` into the workers. artex-claude mounts the host folder

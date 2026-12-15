@@ -10,10 +10,12 @@
 #     r2mcp (radare2's own MCP server)
 # Registers the Claude Code MCP servers "re-tools", "ghidra", "ghidra-live" (and "radare2"
 # when r2mcp built), adds Claude Code hooks that bring Ghidra Live / the log window to the
-# front whenever Claude uses them (touch ~/re-env/focus-off to stop that), and puts two
+# front whenever Claude uses them (touch ~/re-env/focus-off to stop that), and puts
 # launchers on the desktop:
 #   "Ghidra Live (Claude).command"   Ghidra window that Claude drives over MCP (live mode)
 #   "Claude RE-Protokoll.command"    live log of every re-tools call
+#   "ARTEX per API.command"          ARTEX with its own agents on the Anthropic API (API key)
+#   "ARTEX per Claude Code.command"  ARTEX back on Claude Code (artex-claude launcher)
 # Usage: bash install-macos.sh [--no-gui] [--force] [--update]
 #   --update brings an existing install to the latest releases (update-macos.sh calls it):
 #   Homebrew packages, Ghidra (checked against the SHA-256 in its release notes), the Python
@@ -354,7 +356,26 @@ printf '\033]0;RE Start (Claude)\007'
 # window), then asks for a file or URL to analyse and the task settings.
 "$VENV/bin/python" "$ROOT/re_start.py"
 EOF
-chmod +x "$HOME/Desktop/Ghidra Live (Claude).command" "$HOME/Desktop/Claude RE-Protokoll.command" "$HOME/Desktop/RE Start (Claude).command"
+# ARTEX mode switch: per Anthropic API (ARTEX's own agents, key asked the first time) or per
+# Claude Code (artex-claude launcher, the default). Same build, data and port; artex.sh --no-update.
+cat > "$HOME/Desktop/ARTEX per API.command" <<EOF
+#!/bin/bash
+printf '\033]0;ARTEX per API\007'
+# Starts ARTEX "normally": its own agents call the Anthropic API with your API key (asked
+# the first time, stored in $ROOT/artex-claude/anthropic-api-key). The Claude Code launcher
+# stops. Back: "ARTEX per Claude Code". New key: bash "$HERE/artex.sh" --api --new-api-key
+bash "$HERE/artex.sh" --api --no-update && open http://localhost:8787
+echo; read -r -p "Enter schließt das Fenster " _
+EOF
+cat > "$HOME/Desktop/ARTEX per Claude Code.command" <<EOF
+#!/bin/bash
+printf '\033]0;ARTEX per Claude Code\007'
+# Switches ARTEX back to artex-claude: the launcher runs every agent on Claude Code.
+bash "$HERE/artex.sh" --engine claude --no-update && open http://localhost:8787
+echo; read -r -p "Enter schließt das Fenster " _
+EOF
+chmod +x "$HOME/Desktop/Ghidra Live (Claude).command" "$HOME/Desktop/Claude RE-Protokoll.command" "$HOME/Desktop/RE Start (Claude).command" \
+  "$HOME/Desktop/ARTEX per API.command" "$HOME/Desktop/ARTEX per Claude Code.command"
 
 # --- Claude Code hooks: bring the window Claude works in to the front ---------------------
 # PreToolUse hooks in ~/.claude/settings.json (user scope). Entries of an earlier run are

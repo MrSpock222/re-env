@@ -14,10 +14,20 @@
     - starts the Claude Code launcher (claude\launcher.py) hidden and registers it as the
       scheduled task "re-env ARTEX Claude launcher" (at logon): pressing Start in the ARTEX
       console then runs every planner/worker on Claude Code, live in the console
+  Engine "api" (-Api): ARTEX "normally" per Anthropic API, from the same artex-claude build,
+    database and port as "claude" (so switching keeps every task): ARTEX_ENGINE=api, the
+    launcher task is stopped and removed, and ARTEX's own agents call the Anthropic API with
+    an LLM profile. The first time it asks for the API key (hidden input, re_start.py
+    --api-setup), stores it in $Root\artex-claude\anthropic-api-key (readable by you only)
+    and puts it on the "Anthropic API - <model> - <effort>" profiles ("... Opus 5.5 - high"
+    becomes active). -NewApiKey asks again. Back to Claude Code: -Engine claude. The Claude
+    subscription is never used as an API key.
   Engine "upstream": the original ARTEX release with prebuilt GHCR images; its agents need
     an LLM profile (API key) in ARTEX.
   The engine choice is remembered in $Root\artex-claude\engine; the nightly re-env update
-  runs this script again with the same engine.
+  runs this script again with the same engine. -NoUpdate only switches/starts (no git pull,
+  upstream merge or image build, unless the images are missing): the desktop icons
+  "ARTEX per API" and "ARTEX per Claude Code" use it.
 
   Both: writes .env once (random PostgreSQL password and runner token), waits for
   http://127.0.0.1:8787/api/health, prints the one-time setup token on a fresh install,
@@ -28,15 +38,21 @@
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File artex.ps1
   powershell -ExecutionPolicy Bypass -File artex.ps1 -ConnectClaude
+  powershell -ExecutionPolicy Bypass -File artex.ps1 -Api -NoUpdate
+  powershell -ExecutionPolicy Bypass -File artex.ps1 -Api -NewApiKey
+  powershell -ExecutionPolicy Bypass -File artex.ps1 -Engine claude -NoUpdate
   powershell -ExecutionPolicy Bypass -File artex.ps1 -Engine upstream -Tag v0.7.1
   powershell -ExecutionPolicy Bypass -File artex.ps1 -Stop
 #>
 param(
   [string]$Root = "$HOME\re-env",
-  [ValidateSet('', 'claude', 'upstream')][string]$Engine = '',
+  [ValidateSet('', 'claude', 'api', 'upstream')][string]$Engine = '',
   [string]$Tag = '',
   [switch]$Stop,
-  [switch]$ConnectClaude
+  [switch]$ConnectClaude,
+  [switch]$Api,
+  [switch]$NewApiKey,
+  [switch]$NoUpdate
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -83,10 +99,13 @@ function Set-EnvValue([string]$File, [string]$Key, [string]$Value) {
 
 # --- engine choice ------------------------------------------------------------------------
 New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
+if ($Api) { $Engine = 'api' }
 if (-not $Engine) {
   $Engine = if (Test-Path $EngineFile) { (Get-Content $EngineFile -TotalCount 1).Trim() } else { 'claude' }
-  if ($Engine -notin 'claude', 'upstream') { $Engine = 'claude' }
+  if ($Engine -notin 'claude', 'api', 'upstream') { $Engine = 'claude' }
 }
+# The same artex-claude build runs both ways: Claude Code launcher, or ARTEX's own agents per API.
+if ($Engine -ne 'upstream') { $env:ARTEX_ENGINE = if ($Engine -eq 'api') { 'api' } else { 'claude-code' } }
 [IO.File]::WriteAllText($EngineFile, "$Engine`n", (New-Object Text.UTF8Encoding($false)))
 
 function Get-ComposeArgs {
@@ -156,6 +175,24 @@ if ($Stop) {
 }
 if (-not $dockerUp) { throw 'Docker is not running: start Docker Desktop and run this again' }
 
+# --- API mode: key and "Anthropic API" profiles in ARTEX (asks for the key the first time) ---
+function Invoke-ApiSetup {
+  if (-not (Test-Path $Py)) { Warn 'no re-env venv: run install-windows.ps1 first, then this again with -Api'; return }
+  if (-not (Test-Path (Join-Path $Dir '.claude-mcp'))) {
+    Warn 'API setup needs the console password: set it at http://localhost:8787, then run this script with -ConnectClaude'
+    return
+  }
+  $rs = Join-Path $PSScriptRoot 're_start.py'
+  if (-not (Test-Path $rs)) { $rs = Join-Path $Root 're_start.py' }
+  $a = @($rs, '--api-setup')
+  if ($NewApiKey) { $a += '--new-api-key' }
+  $ErrorActionPreference = 'Continue'
+  & $Py @a
+  $code = $LASTEXITCODE
+  $ErrorActionPreference = 'Stop'
+  if ($code -ne 0) { Warn 'API setup not finished; run again: artex.ps1 -Api -NewApiKey' }
+}
+
 # --- Claude Code MCP server "artex" -----------------------------------------------------
 function Register-ArtexMcp {
   Copy-Item (Join-Path $PSScriptRoot 'artex_mcp.py') $Root -Force
@@ -183,14 +220,22 @@ if ($ConnectClaude) {
   & icacls $file /inheritance:r /grant:r "$($env:USERNAME):(R,W)" *> $null
   Register-ArtexMcp
   if ($Engine -eq 'claude') { Start-Launcher }
+  if ($Engine -eq 'api') { Invoke-ApiSetup }
   Say "password stored in $file; Claude Code can use ARTEX after a restart"
   return
 }
 
 New-Item -ItemType Directory -Force -Path $Root | Out-Null
 $fresh = -not (Test-Path "$Dir\.git")
+# -NoUpdate: only switch the engine and start, when the artex-claude build is already there.
+$quick = $false
+if ($NoUpdate -and -not $fresh -and $Engine -ne 'upstream' -and
+    (& git -C $Dir remote get-url origin 2>$null) -eq $ForkRepo -and
+    (Test-Native docker @('image', 'inspect', 'artex-claude:local'))) { $quick = $true }
 
-if ($Engine -eq 'claude') {
+if ($quick) {
+  Say "artex-claude $(& git -C $Dir rev-parse --short HEAD) (no update: -NoUpdate)"
+} elseif ($Engine -ne 'upstream') {
   # --- checkout: our fork on main, upstream as second remote ---------------------------------
   if ($fresh) {
     Say "clone $ForkRepo"
@@ -251,12 +296,16 @@ if (-not (Test-Path $EnvFile)) {
   Say '.env created (random database password and runner token)'
 }
 if ($Engine -eq 'upstream') { Set-EnvValue $EnvFile 'ARTEX_IMAGE_TAG' ($Tag -replace '^v', '') }
+else { Set-EnvValue $EnvFile 'ARTEX_ENGINE' $env:ARTEX_ENGINE }
+# API mode: no Claude Code launcher (it only works with ARTEX_ENGINE=claude-code).
+if ($Engine -eq 'api') { Unregister-Launcher }
 
 # --- images and start -------------------------------------------------------------------
 $ComposeArgs = Get-ComposeArgs
 Push-Location $Dir
 try {
-  if ($Engine -eq 'claude') {
+  if ($quick) {
+  } elseif ($Engine -ne 'upstream') {
     if (Test-Path $Py) {
       Say 'checking for a new upstream ARTEX release (claude\update.py)'
       $ErrorActionPreference = 'Continue'
@@ -284,7 +333,7 @@ try {
     Start-Sleep -Seconds 2
   }
   if (-not $ok) { Warn "no answer from http://127.0.0.1:8787/api/health yet; check: docker $($ComposeArgs -join ' ') logs --tail=120 artex" }
-  else { Say "running ($Engine engine) -> http://localhost:8787" }
+  else { Say "running ($Engine engine$(if ($Engine -eq 'api') { ': ARTEX agents call the Anthropic API' })) -> http://localhost:8787" }
   if ($fresh) {
     # The token line appears shortly after the health check answers.
     $ErrorActionPreference = 'Continue'
@@ -304,6 +353,7 @@ try {
     Say 'to let Claude Code drive ARTEX: set the console password, then run this script with -ConnectClaude'
   }
   if ($Engine -eq 'claude') { Start-Launcher }
+  if ($Engine -eq 'api' -and $ok) { Invoke-ApiSetup }
   # Images that are no longer used.
   $ErrorActionPreference = 'Continue'
   $keep = if ($Engine -eq 'upstream') { ':' + ($Tag -replace '^v', '') } else { $null }
