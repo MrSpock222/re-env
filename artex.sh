@@ -22,10 +22,12 @@
 #   is never used as an API key.
 #   --aimlapi: the same API mode, with AI/ML API (aimlapi.com, OpenAI-compatible) as the
 #   provider: asks for its key (re_start.py --api-setup --provider aimlapi), stores it in
-#   ~/re-env/artex-claude/aimlapi-api-key (mode 600) and creates the "AI/ML API - DeepSeek
-#   V4.1 Flash 1214 - <effort>" profiles (active only when no API profile is active yet).
-#   --aimlapi --new-api-key asks for that key again. Both providers can be set up at once; a
-#   plain --api later refreshes every provider whose key is stored.
+#   ~/re-env/artex-claude/aimlapi-api-key (mode 600), finds out which AI/ML API models the
+#   key may use and creates "AI/ML API - <model> - <effort>" profiles for them; the first one
+#   becomes the active profile. --aimlapi --new-api-key asks for that key again. Both
+#   providers can be set up at once: --api makes the Anthropic profile active, --aimlapi the
+#   AI/ML API one; without either (the nightly update) the profiles of every provider whose
+#   key is stored are refreshed and the active one stays.
 # Engine "upstream": the original ARTEX release with prebuilt GHCR images; its agents need an
 #   LLM profile (API key) in ARTEX.
 # The engine choice is remembered in ~/re-env/artex-claude/engine; the nightly re-env update
@@ -55,7 +57,7 @@ ENGINE=""; TAG=""; STOP=0; CONNECT=0; NEWKEY=0; NOUPDATE=0; PROVIDER=auto
 while [ $# -gt 0 ]; do
   case "$1" in
     --engine) ENGINE="$2"; shift ;; --tag) TAG="$2"; shift ;; --stop) STOP=1 ;; --connect-claude) CONNECT=1 ;;
-    --api) ENGINE=api ;; --aimlapi) ENGINE=api; PROVIDER=aimlapi ;; --new-api-key) NEWKEY=1 ;;
+    --api) ENGINE=api; PROVIDER=anthropic ;; --aimlapi) ENGINE=api; PROVIDER=aimlapi ;; --new-api-key) NEWKEY=1 ;;
     --no-update) NOUPDATE=1 ;;
     *) echo "unknown option $1"; exit 2 ;;
   esac

@@ -24,10 +24,12 @@
     subscription is never used as an API key.
     -AimlApi: the same API mode, with AI/ML API (aimlapi.com, OpenAI-compatible) as the
     provider: asks for its key (re_start.py --api-setup --provider aimlapi), stores it in
-    $Root\artex-claude\aimlapi-api-key (readable by you only) and creates the "AI/ML API -
-    DeepSeek V4.1 Flash 1214 - <effort>" profiles (active only when no API profile is active
-    yet). -AimlApi -NewApiKey asks for that key again. Both providers can be set up at once;
-    a plain -Api later refreshes every provider whose key is stored.
+    $Root\artex-claude\aimlapi-api-key (readable by you only), finds out which AI/ML API
+    models the key may use and creates "AI/ML API - <model> - <effort>" profiles for them; the
+    first one becomes the active profile. -AimlApi -NewApiKey asks for that key again. Both
+    providers can be set up at once: -Api makes the Anthropic profile active, -AimlApi the
+    AI/ML API one; without either (the nightly update) the profiles of every provider whose
+    key is stored are refreshed and the active one stays.
   Engine "upstream": the original ARTEX release with prebuilt GHCR images; its agents need
     an LLM profile (API key) in ARTEX.
   The engine choice is remembered in $Root\artex-claude\engine; the nightly re-env update
@@ -192,7 +194,7 @@ function Invoke-ApiSetup {
   }
   $rs = Join-Path $PSScriptRoot 're_start.py'
   if (-not (Test-Path $rs)) { $rs = Join-Path $Root 're_start.py' }
-  $provider = if ($AimlApi) { 'aimlapi' } else { 'auto' }
+  $provider = if ($AimlApi) { 'aimlapi' } elseif ($Api) { 'anthropic' } else { 'auto' }
   $a = @($rs, '--api-setup', '--provider', $provider)
   if ($NewApiKey) { $a += '--new-api-key' }
   $ErrorActionPreference = 'Continue'
