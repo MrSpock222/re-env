@@ -117,9 +117,17 @@ jobs:
   # Builds the tool image from source and drives it; after a merge it uploads the image to
   # ghcr.io (private), and Mac and PC download it (re_gui.py pull) instead of building.
   # With KZ_RUNNERS=self-hosted only runners with the label kz-image build it (layer cache).
+  # Two images: amd64 (PCs) and arm64 (Apple Silicon, runs natively there instead of under
+  # emulation), each built on a runner of its CPU; re_gui.py picks the one of its Docker engine.
   gui-container:
-    name: Tool container (Docker, Ghidra Live, ImHex, DIE)
-    runs-on: ${{ vars.KZ_RUNNERS != 'self-hosted' && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","kz-image"]') }}
+    name: Tool container ${{ matrix.arch }} (Docker, Ghidra Live, ImHex, DIE)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ vars.KZ_RUNNERS != 'self-hosted' && matrix.runner || fromJSON('["self-hosted","Linux","kz-image"]') }}
     timeout-minutes: 60
     permissions: { contents: read, packages: write }
     defaults: { run: { working-directory: kontrollzentrale, shell: bash } }
@@ -139,18 +147,18 @@ jobs:
       # starts a container of its own and drives Ghidra Live, ImHex and DIE in it
       - name: Build and check the tool container
         run: '"$PY" ci/gui-smoke.py'
-        env: { GITHUB_TOKEN: '${{ github.token }}', RE_GUI_NO_PULL: '1' }   # always from source
+        env: { GITHUB_TOKEN: '${{ github.token }}', RE_GUI_NO_PULL: '1', RE_GUI_ARCH: '${{ matrix.arch }}' }   # always from source
       - name: Upload the tool image (ghcr.io, private)
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
           echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           "$PY" ../re_gui.py push
           docker logout ghcr.io
-        env: { GITHUB_TOKEN: '${{ github.token }}' }
+        env: { GITHUB_TOKEN: '${{ github.token }}', RE_GUI_ARCH: '${{ matrix.arch }}' }
       - uses: actions/upload-artifact@v4
         if: always()
         continue-on-error: true
-        with: { name: screenshots-gui-container, path: kontrollzentrale/test-results/, if-no-files-found: ignore }
+        with: { name: 'screenshots-gui-container-${{ matrix.arch }}', path: kontrollzentrale/test-results/, if-no-files-found: ignore }
 
   app:
     name: App ${{ matrix.os }}

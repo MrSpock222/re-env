@@ -100,9 +100,12 @@ once more after it.
   the bytes in ImHex, re-tools calls open the file in DIE. A tool you pinned stays in front
   (the hooks open files but do not switch, `~/re-env/gui-pin`). The first time, "Tools in die
   App holen" downloads the finished image (about 2 GB, output in the terminal Analysen);
-  after that the container starts with the app. The image is built on the first CI server
-  (runners with the label `kz-image`, which keep Docker's layer cache) and uploaded after
-  every merge to `ghcr.io/mrspock222/re-env-gui:<hash of gui-container/>` (private). The
+  after that the container starts with the app. There are two images, one per CPU of the
+  Docker engine: amd64 for PCs and arm64 for Apple Silicon, where it runs natively instead
+  of under x86_64 emulation (on ARM the image builds Ghidra's native decompiler from the
+  sources in the release zip). CI builds each on a GitHub runner of that CPU and uploads it
+  after every merge to `ghcr.io/mrspock222/re-env-gui:<hash of gui-container/>` (amd64) and
+  `:<hash>-arm64` (private); `RE_GUI_ARCH=amd64|arm64` overrides the choice. The
   download uses the GitHub CLI's login and needs the package scope once:
   `gh auth refresh -h github.com -s read:packages`. Without access, or when the server has
   not built these files yet, the app builds the image itself (10 to 20 minutes). Files: your home folder is mounted read-only at the same
