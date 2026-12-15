@@ -13,7 +13,8 @@ analysis in ARTEX (artex-claude) and stays in the middle while it runs.
                       tools), each step within the same limits, with the reason recorded
       --model M       opus, sonnet, mythos, haiku or a model id (default: ARTEX's default
                       profile, i.e. Opus). In API mode with an AI/ML API key also deepseek
-                      (DeepSeek V4.1 Flash 1214)
+                      (DeepSeek V4.1 Flash 1214), deepseek-uncensored, qwen4-max, qwen4,
+                      qwen4-uncensored (only those the key may use)
       --effort E      low, medium, high, xhigh, max (default: your Claude Code setting)
       --name TEXT     task name (default: "<file> <mode> analysis")
       --own           FILE is your own program: put it on the workspace trusted list
@@ -143,6 +144,13 @@ MODELS = {  # choice -> (model id, label)
     # API mode only, through AI/ML API (Niklas' choice 2026-12-15): DeepSeek V4.1 Flash, the
     # 2026-12-14 build. ARTEX calls it OpenAI-compatible; it echoes DeepSeek's reasoning_content.
     "deepseek": ("deepseek/deepseek-v4.1-flash-1214", "DeepSeek V4.1 Flash 1214"),
+    # More AI/ML API models (Niklas' choice 2026-12-15, his key allows only some of them; RE Start
+    # offers the ones the key may use, found out at setup). "Uncensored" = AI/ML API's builds
+    # without refusal behavior; ARTEX's scope rules and approvals still apply.
+    "deepseek-uncensored": ("aimlapi/deepseek-v4.1-flash-1214-uncensored", "DeepSeek V4.1 Flash 1214 Uncensored"),
+    "qwen4-max": ("alibaba/qwen4-max", "Qwen4 Max"),
+    "qwen4": ("alibaba/qwen4-35b-a3b", "Qwen4 35B A3B"),
+    "qwen4-uncensored": ("aimlapi/qwen4-35b-a3b-uncensored", "Qwen4 35B A3B Uncensored"),
 }
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 # API providers of ARTEX's own agents (engine "api"). A model not in MODEL_PROVIDER is Anthropic's.
@@ -156,17 +164,32 @@ PROVIDERS = {
                 "flag_ps": "-AimlApi", "new_sh": "--aimlapi --new-api-key", "new_ps": "-AimlApi -NewApiKey",
                 "where": "https://aimlapi.com/app/keys"},
 }
-MODEL_PROVIDER = {"deepseek": "aimlapi"}
+MODEL_PROVIDER = {m: "aimlapi" for m in ("deepseek", "deepseek-uncensored", "qwen4-max", "qwen4", "qwen4-uncensored")}
+# The AI/ML API models this key may use (re_start.py --api-setup --provider aimlapi finds out)
+AIMLAPI_MODELS_FILE = ROOT / "artex-claude" / "aimlapi-models.json"
 # Profile settings per model beyond model/effort: context window (K tokens) and AI/ML API's list
 # prices in USD per 1M tokens (aimlapi.com/models, checked 2026-12-15), so ARTEX's budget counts.
+# (contextLength from AI/ML API's model list; prices only where AI/ML API publishes them).
 MODEL_EXTRA = {"deepseek": {"context_window_k": 1024, "price_input_per_m": 0.3174,
-                            "price_output_per_m": 1.2696, "price_cache_read_per_m": 0.006348}}
-# DeepSeek's reasoning_effort knows low/medium/high/max (and none), no xhigh.
-EFFORT_MAP = {"deepseek": {"xhigh": "max"}}
+                            "price_output_per_m": 1.2696, "price_cache_read_per_m": 0.006348},
+               "deepseek-uncensored": {"context_window_k": 976},
+               "qwen4-max": {"context_window_k": 976},
+               "qwen4": {"context_window_k": 976},
+               "qwen4-uncensored": {"context_window_k": 256}}
+# reasoning_effort values per model (AI/ML API docs): DeepSeek low/medium/high/max, Qwen4 Max and
+# Qwen4 35B Uncensored low/high/xhigh, Qwen4 35B low/medium/high.
+EFFORT_MAP = {"deepseek": {"xhigh": "max"}, "deepseek-uncensored": {"xhigh": "max"},
+              "qwen4-max": {"medium": "high", "max": "xhigh"},
+              "qwen4-uncensored": {"medium": "high", "max": "xhigh"},
+              "qwen4": {"xhigh": "high", "max": "high"}}
 # offered in the ARTEX console from the start (API mode: per provider whose key is stored)
 STANDARD_PROFILES = [("opus", "medium"), ("opus", "high"), ("opus", "max"), ("sonnet", "medium"),
                      ("sonnet", "high"), ("mythos", "high"), ("haiku", "low"),
-                     ("deepseek", "medium"), ("deepseek", "high"), ("deepseek", "max")]
+                     ("deepseek", "medium"), ("deepseek", "high"), ("deepseek", "max"),
+                     ("deepseek-uncensored", "medium"), ("deepseek-uncensored", "high"),
+                     ("deepseek-uncensored", "max"), ("qwen4-max", "high"), ("qwen4-max", "max"),
+                     ("qwen4", "medium"), ("qwen4", "high"), ("qwen4-uncensored", "high"),
+                     ("qwen4-uncensored", "max")]
 # Never targets of an ARTEX task from here (not Niklas' own; the Spool project's rule).
 BLOCKED_HOSTS = ("instagram.com", "facebook.com", "fbcdn.net", "cdninstagram.com", "meta.com",
                  "graph.facebook.com", "graph.instagram.com", "threads.net", "whatsapp.com")
@@ -515,7 +538,18 @@ def available_models() -> dict:
     if not api_mode():
         return {k: v for k, v in MODELS.items() if provider_of(k) == "anthropic"}
     keyed = {p for p in PROVIDERS if read_api_key(p)}
-    return {k: v for k, v in MODELS.items() if not keyed or provider_of(k) in keyed}
+    allowed = aimlapi_allowed()
+    return {k: v for k, v in MODELS.items() if not keyed or (
+        provider_of(k) in keyed and (provider_of(k) != "aimlapi" or allowed is None or k in allowed))}
+
+
+def aimlapi_allowed() -> list | None:
+    """The AI/ML API model choices the stored key may use, None when not known yet."""
+    try:
+        v = json.loads(AIMLAPI_MODELS_FILE.read_text(encoding="utf-8"))
+        return [m for m in v if m in MODELS] if isinstance(v, list) else None
+    except (OSError, ValueError):
+        return None
 
 
 def default_model() -> str:
@@ -593,12 +627,30 @@ def api_error(e: urllib.error.HTTPError) -> str:
     return str(msg or body)[:300]
 
 
-def check_api_key(key: str, provider: str = "anthropic") -> str:
+def probe_aimlapi(key: str) -> tuple[list, str]:
+    """Which AI/ML API models of MODELS this key may use: one one-token chat completion per model
+    (a fraction of a cent each; a model the key may not use answers 403 and costs nothing).
+    Returns (allowed choices, "") or ([], the problem: 'invalid: ...' / 'not reachable ...')."""
+    allowed, refused = [], ""
+    for m in MODELS:
+        if provider_of(m) != "aimlapi":
+            continue
+        res = check_api_key(key, "aimlapi", MODELS[m][0])
+        if res == "ok" or not (res.startswith("invalid") or res.startswith("not reachable")):
+            allowed.append(m)       # other answers (400 ...) mean the key got through
+        elif res.startswith("not reachable") or "HTTP 401" in res:
+            return [], res
+        else:
+            refused = res
+    return allowed, ("" if allowed else (refused or "invalid: no model allowed"))
+
+
+def check_api_key(key: str, provider: str = "anthropic", model: str = "") -> str:
     """'ok', 'invalid: <provider's message>' or another problem. Anthropic: a model list call.
-    AI/ML API: a one-token chat completion with DeepSeek Flash (a fraction of a cent), as its
-    model list needs no key."""
+    AI/ML API: a one-token chat completion with model (default DeepSeek Flash; a fraction of a
+    cent), as its model list needs no key."""
     if provider == "aimlapi":
-        data = json.dumps({"model": MODELS["deepseek"][0], "max_tokens": 1,
+        data = json.dumps({"model": model or MODELS["deepseek"][0], "max_tokens": 1,
                            "messages": [{"role": "user", "content": "ping"}]}).encode()
         req = urllib.request.Request(PROVIDERS["aimlapi"]["base_url"] + "/chat/completions", data=data,
                                      headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
@@ -615,6 +667,11 @@ def check_api_key(key: str, provider: str = "anthropic") -> str:
         return f"HTTP {e.code}" + (f": {msg}" if msg else "")
     except (urllib.error.URLError, OSError) as e:
         return f"not reachable ({e})"
+
+
+def store_allowed(models: list) -> None:
+    AIMLAPI_MODELS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    AIMLAPI_MODELS_FILE.write_text(json.dumps(models) + "\n", encoding="utf-8")
 
 
 def store_api_key(key: str, provider: str = "anthropic") -> None:
@@ -659,13 +716,18 @@ def api_setup(new_key: bool = False, provider: str = "anthropic") -> int:
                 continue
             note = f"{len(key)} characters" + (f", cleaned from {len(raw.strip())} pasted" if len(raw.strip()) != len(key) else "")
             say(f"checking the key ({note}) ...")
-            res = check_api_key(key, provider)
+            if provider == "aimlapi":
+                allowed, res = probe_aimlapi(key)
+                res = res or "ok"
+            else:
+                res = check_api_key(key, provider)
             if res == "ok":
                 break
             if res.startswith("invalid"):
                 say(f"{label} refused this key: {res[len('invalid: '):]}")
                 say("check that you copied the whole key from " + prov["where"] + " (401 = wrong or "
-                    "deleted key; 403 = key without access, e.g. no credit yet); try again")
+                    "deleted key; 403 = key without access, e.g. no credit yet or the model is not "
+                    "allowed for the key: allow it there under the key's models); try again")
                 key = ""
                 continue
             say(f"could not check the key ({res}); storing it anyway")
@@ -675,12 +737,26 @@ def api_setup(new_key: bool = False, provider: str = "anthropic") -> int:
             return 1
         store_api_key(key, provider)
         say(f"API key stored in {key_file} (readable by you only)")
+    allowed = None
+    if provider == "aimlapi":
+        allowed = aimlapi_allowed()
+        if new_key or allowed is None:
+            allowed, res = probe_aimlapi(key)
+            if not allowed:
+                say(f"{label}: no model usable with this key ({res}); allow one at {prov['where']}")
+                return 1
+            store_allowed(allowed)
+        say(f"{label} models this key may use: {', '.join(MODELS[m][1] for m in allowed)}")
     c = client()
     profiles = (api(c, "GET", "/api/llm/profiles") or {}).get("profiles") or []
-    mine = [(m, e) for m, e in STANDARD_PROFILES if provider_of(m) == provider]
-    made = 0
+    mine = [(m, e) for m, e in STANDARD_PROFILES if provider_of(m) == provider
+            and (allowed is None or m in allowed)]
+    made, seen = 0, set()
     for m, e in mine:
         body = profile_body(m, e, key)
+        if body["name"] in seen:    # two efforts that map to the same one (Qwen)
+            continue
+        seen.add(body["name"])
         old = next((p for p in profiles if p.get("name") == body["name"]), None)
         if old:
             # keeps its settings, sets the current key
@@ -690,7 +766,8 @@ def api_setup(new_key: bool = False, provider: str = "anthropic") -> int:
             made += 1
         api(c, "POST", "/api/llm/profiles", body)
     profiles = (api(c, "GET", "/api/llm/profiles") or {}).get("profiles") or []
-    main = next(p for p in profiles if p.get("name") == profile_name(prov["main"], "high"))
+    first = prov["main"] if allowed is None or prov["main"] in allowed else allowed[0]
+    main = next(p for p in profiles if p.get("name") == profile_name(first, "high"))
     active = next((p for p in profiles if p.get("is_default")), None)
     labels = tuple(p["label"] for p in PROVIDERS.values())
     if not active or not str(active.get("name", "")).startswith(labels):
@@ -699,7 +776,7 @@ def api_setup(new_key: bool = False, provider: str = "anthropic") -> int:
     else:
         say(f"active ARTEX profile: {active['name']} (per task: choose the model in RE Start / the "
             "Kontrollzentrale, or the task's LLM settings in the console)")
-    say(f"{label} profiles: {made} new, {len(mine) - made} updated with the key")
+    say(f"{label} profiles: {made} new, {len(seen) - made} updated with the key")
     # one small request from ARTEX to the provider with this provider's main profile
     st, text = c.request("POST", "/api/llm/test", {"profile_id": int(main["id"])})
     try:

@@ -114,6 +114,18 @@ turns, which DeepSeek's thinking mode needs.
   refreshes the profiles of every provider whose key is stored. With only the AI/ML API key,
   RE Start offers only DeepSeek and uses it as the default model
 - DeepSeek runs only in API mode, never under the Claude Code launcher
+- more AI/ML API models: DeepSeek V4.1 Flash 1214 Uncensored
+  (`aimlapi/deepseek-v4.1-flash-1214-uncensored`, `--model deepseek-uncensored`), Qwen4 Max
+  (`alibaba/qwen4-max`, `qwen4-max`), Qwen4 35B A3B (`alibaba/qwen4-35b-a3b`, `qwen4`) and
+  Qwen4 35B A3B Uncensored (`aimlapi/qwen4-35b-a3b-uncensored`, `qwen4-uncensored`). An AI/ML
+  API key can be limited to some models (aimlapi.com/app/keys, the key's models): the setup
+  tries each with a one-token request, stores the allowed ones in
+  `~/re-env/artex-claude/aimlapi-models.json`, creates profiles only for them and makes the
+  first allowed one the main profile. RE Start and the Kontrollzentrale offer only those.
+  After changing the key's models run "ARTEX per DeepSeek" with a new key
+  (`--aimlapi --new-api-key` / `-AimlApi -NewApiKey`). Efforts are mapped to what each model
+  knows (Qwen4 Max / 35B Uncensored: low, high, xhigh; Qwen4 35B: low, medium, high). AI/ML API
+  publishes no prices for these, so ARTEX's budget counts them as 0
 
 On Docker Desktop the original desktop overlay breaks sandbox Bash (`chdir to cwd
 ("/workspace/i<N>") ... no such file`): ARTEX creates run directories in a volume while the

@@ -100,8 +100,17 @@ class ReStartTest(unittest.TestCase):
             rs.store_api_key("aiml-test", "aimlapi")
             if not rs.WIN:
                 self.assertEqual(aiml.stat().st_mode & 0o777, 0o600)
-            self.assertEqual(list(rs.available_models()), ["deepseek"])   # only that key stored
+            aiml_models = [m for m in rs.MODELS if rs.provider_of(m) == "aimlapi"]
+            self.assertEqual(list(rs.available_models()), aiml_models)   # only that key stored
             self.assertEqual(rs.default_model(), "deepseek")
+            rs.store_allowed(["deepseek-uncensored", "qwen4-max"])       # what the key may use
+            self.assertEqual(list(rs.available_models()), ["deepseek-uncensored", "qwen4-max"])
+            self.assertEqual(rs.default_model(), "deepseek-uncensored")
+            self.assertEqual(rs.profile_name("qwen4-max", "max"), "AI/ML API - Qwen4 Max - xhigh")
+            self.assertEqual(rs.profile_body("qwen4-max", "medium")["reasoning_effort"], "high")
+            self.assertEqual(rs.profile_body("deepseek-uncensored", "high")["model"],
+                             "aimlapi/deepseek-v4.1-flash-1214-uncensored")
+            rs.AIMLAPI_MODELS_FILE.unlink()
             c = FakeClient()
             c.request = lambda m, path, body=None: (c.calls.append((m, path, body)), (200, '{"id": 9}'))[1]
             self.assertEqual(rs.ensure_profile(c, "deepseek", "high", profiles=[]), "9")
@@ -123,6 +132,7 @@ class ReStartTest(unittest.TestCase):
             rs.ENGINE_FILE.unlink()
             rs.API_KEY_FILE.unlink(missing_ok=True)
             aiml.unlink(missing_ok=True)
+            rs.AIMLAPI_MODELS_FILE.unlink(missing_ok=True)
 
     def test_log_window_is_skipped_inside_the_app(self):
         os.environ["RE_ENV_KZ"] = "1"
