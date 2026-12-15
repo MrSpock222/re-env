@@ -101,7 +101,10 @@ RE Start runs its analyses as tasks in [ARTEX](https://github.com/BaaRai/ARTEX) 
 self-hosted multi-agent console with sandboxes, scope rules and approval gates. re-env uses
 **artex-claude**, a fork with Claude Code as its engine. Use it only on systems and files you
 own or are allowed in writing to test. Install, Claude Code connection, updates and Docker
-notes: [docs/artex.md](docs/artex.md).
+notes: [docs/artex.md](docs/artex.md). To run ARTEX the original way with an Anthropic API key
+instead, use the desktop icon **ARTEX per API** (`bash artex.sh --api --no-update` /
+`artex.ps1 -Api -NoUpdate`); **ARTEX per Claude Code** switches back
+([details](docs/artex.md#artex-per-api-switch-windows-and-macos)).
 
 To test the whole chain, [testtargets/vulnvault](testtargets/vulnvault/README.md) is a small,
 local, deliberately vulnerable program with a ready goal; the agents should find and exploit

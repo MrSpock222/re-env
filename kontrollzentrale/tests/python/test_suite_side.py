@@ -45,6 +45,38 @@ class ReStartTest(unittest.TestCase):
         self.assertTrue((rs.TASKS_DIR / "42" / "helper.dll").is_file())
         self.assertTrue((rs.TASKS_DIR / "42" / "app.exe").is_file())
 
+    def test_api_mode(self):
+        """Engine "api": no launcher, "Anthropic API" profiles with the stored key, no host tools
+        promised to ARTEX's own agents."""
+        rs.ENGINE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        self.assertEqual(rs.engine(), "claude")
+        self.assertEqual(rs.profile_name("opus", "high"), "Claude Code - Opus 5.5 - high")
+        rs.ENGINE_FILE.write_text("api\n", encoding="utf-8")
+        try:
+            self.assertTrue(rs.api_mode())
+            self.assertTrue(rs.ensure_launcher().startswith("not needed"))
+            self.assertEqual(rs.profile_name("opus", "high"), "Anthropic API - Opus 5.5 - high")
+            with self.assertRaises(RuntimeError):   # no key stored yet
+                rs.ensure_profile(FakeClient(), "opus", "high", profiles=[])
+            rs.store_api_key("sk-ant-test")
+            if not rs.WIN:
+                self.assertEqual(rs.API_KEY_FILE.stat().st_mode & 0o777, 0o600)
+            c = FakeClient()
+            c.request = lambda m, path, body=None: (c.calls.append((m, path, body)), (200, '{"id": 7}'))[1]
+            self.assertEqual(rs.ensure_profile(c, "sonnet", "medium", profiles=[]), "7")
+            body = c.calls[-1][2]
+            self.assertEqual(body["api_key"], "sk-ant-test")
+            self.assertEqual(body["model"], "claude-sonnet-5-5")
+            d = Path(tempfile.mkdtemp())
+            f = d / "a.bin"
+            f.write_bytes(b"\0" * 100)
+            c2 = FakeClient()
+            rs.create_task(c2, f, "goal", "name")
+            self.assertNotIn("re-tools", c2.calls[0][2]["description"].split("static")[0])
+        finally:
+            rs.ENGINE_FILE.unlink()
+            rs.API_KEY_FILE.unlink(missing_ok=True)
+
     def test_log_window_is_skipped_inside_the_app(self):
         os.environ["RE_ENV_KZ"] = "1"
         try:
@@ -116,6 +148,18 @@ class BridgeTest(unittest.TestCase):
         finally:
             p.stdin.close()
             p.wait(10)
+
+    def test_status_in_api_mode(self):
+        rs.ENGINE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        rs.ENGINE_FILE.write_text("api\n", encoding="utf-8")
+        try:
+            r = subprocess.run([sys.executable, str(REPO / "control_bridge.py"), "status"], capture_output=True,
+                               text=True, encoding="utf-8", env=dict(os.environ), timeout=120)
+            launcher = next(p for p in json.loads(r.stdout)["parts"] if p["key"] == "launcher")
+            self.assertTrue(launcher["ok"])
+            self.assertEqual(launcher["name"], "ARTEX per API")
+        finally:
+            rs.ENGINE_FILE.unlink()
 
     def test_status_without_suite(self):
         r = subprocess.run([sys.executable, str(REPO / "control_bridge.py"), "status"], capture_output=True, text=True,
