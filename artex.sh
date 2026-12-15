@@ -315,6 +315,18 @@ if [ "$FRESH" = 1 ]; then
   else say "setup token: cd $DIR && ${COMPOSE[*]} logs artex | grep 'Setup token'"; fi
 fi
 register_mcp
+# Results and uploads in the Downloads folder (Niklas' wish 2026-12-15): ~/Downloads/ARTEX-Tasks
+# is a link to ARTEX's task folders, so whatever the agents write is there at once. A link and
+# not a mount: the agents and the sandbox get no access to Downloads. Off: remove the link.
+task_link() {
+  local link="$HOME/Downloads/ARTEX-Tasks"
+  mkdir -p "$DIR/data/tasks"
+  if [ -L "$link" ]; then ln -sfn "$DIR/data/tasks" "$link"
+  elif [ ! -e "$link" ] && [ -d "$HOME/Downloads" ]; then
+    ln -s "$DIR/data/tasks" "$link" && say "task folders in Downloads: $link"
+  fi
+}
+task_link || warn "could not create ~/Downloads/ARTEX-Tasks"
 [ -f "$DIR/.claude-mcp" ] || say "to let Claude Code drive ARTEX: set the console password, then run: bash artex.sh --connect-claude"
 if [ "$ENGINE" = claude ]; then start_launcher; [ "$OK" = 1 ] && claude_setup; fi
 if [ "$ENGINE" = api ] && [ "$OK" = 1 ]; then api_setup; fi
