@@ -127,6 +127,130 @@ class WorkspaceRoutingTest(unittest.TestCase):
             srv.close()
 
 
+class HostCheckTest(unittest.TestCase):
+    """re_gui.py host-check: the desktop launcher "Ghidra Live (Claude)" must not start a
+    second Ghidra Live on port 8765 next to the tool container (it died with SystemExit: 3)."""
+
+    def check(self, port_busy: bool, mark: bool, st="running", ask=False):
+        root = Path(tempfile.mkdtemp())
+        if mark:
+            (root / "gui-container.json").write_text("{}")
+        out = []
+        state = mock.patch.object(re_gui, "state", side_effect=st) if isinstance(st, BaseException) \
+            else mock.patch.object(re_gui, "state", return_value=st)
+        with mock.patch.object(re_gui, "MARK", root / "gui-container.json"), state, \
+             mock.patch.object(re_gui, "_port_open", side_effect=lambda p: port_busy and p == re_gui.HOST_PORT), \
+             mock.patch("builtins.print", side_effect=lambda *a, **k: out.append(" ".join(map(str, a)))):
+            rc = re_gui.host_check(ask=ask)
+        return rc, "\n".join(out)
+
+    def test_free_port_starts(self):
+        rc, out = self.check(port_busy=False, mark=False)
+        self.assertEqual((rc, out), (0, ""))
+
+    def test_container_running_blocks_with_hint(self):
+        rc, out = self.check(port_busy=True, mark=True)
+        self.assertEqual(rc, re_gui.BUSY)
+        self.assertIn("Tool-Container", out)
+        self.assertIn(re_gui.URL, out)
+        self.assertIn("Kontrollzentrale", out)
+        self.assertIn("stop", out)
+
+    def test_container_starting_blocks_too(self):
+        # start mark written, port not answering yet: the container still holds the Live project
+        rc, out = self.check(port_busy=False, mark=True)
+        self.assertEqual(rc, re_gui.BUSY)
+        self.assertIn("Tool-Container", out)
+
+    def test_other_host_window_blocks(self):
+        rc, out = self.check(port_busy=True, mark=False, st="missing")
+        self.assertEqual(rc, re_gui.BUSY)
+        self.assertIn("Port 8765", out)
+        self.assertNotIn("Tool-Container", out)
+
+    def test_stale_mark_without_container_starts(self):
+        self.assertEqual(self.check(port_busy=False, mark=True, st="exited")[0], 0)
+
+    def test_no_docker_does_not_crash(self):
+        self.assertEqual(self.check(port_busy=False, mark=True, st=FileNotFoundError("docker"))[0], 0)
+        self.assertEqual(self.check(port_busy=True, mark=False,
+                                    st=subprocess.TimeoutExpired("docker", 15))[0], re_gui.BUSY)
+
+    def test_ask_opens_the_view_only_on_yes(self):
+        import webbrowser
+        for answer, opened in (("j", True), ("", False)):
+            with mock.patch("sys.stdin") as stdin, mock.patch("builtins.input", return_value=answer), \
+                 mock.patch.object(webbrowser, "open") as wb:
+                stdin.isatty.return_value = True
+                self.assertEqual(self.check(port_busy=True, mark=True, ask=True)[0], re_gui.BUSY)
+                self.assertEqual(wb.called, opened)
+                if opened:
+                    wb.assert_called_once_with(re_gui.URL)
+
+
+class DesktopLauncherTest(unittest.TestCase):
+    """The installers' "Ghidra Live (Claude)" launcher, rendered as the installer writes it and
+    run with a stand-in re_gui.py (exit 3 = Ghidra Live runs already) and pyghidra-mcp."""
+
+    def fake_root(self) -> Path:
+        d = Path(tempfile.mkdtemp(prefix="kz-launcher-"))
+        (d / "root").mkdir()
+        (d / "root" / "re_gui.py").write_text(
+            "import os, sys\n"
+            "open(os.path.join(os.path.dirname(__file__), 'checked'), 'w').write(' '.join(sys.argv[1:]))\n"
+            "sys.exit(int(os.environ.get('FAKE_RC', '0')))\n", encoding="utf-8")
+        return d
+
+    @unittest.skipIf(sys.platform == "win32", "bash launcher (macOS)")
+    def test_macos_launcher(self):
+        sh = (REPO / "install-macos.sh").read_text(encoding="utf-8")
+        start = sh.index('cat > "$HOME/Desktop/Ghidra Live (Claude).command" <<EOF')
+        block = sh[start:sh.index("\nEOF\n", start) + 5]
+        self.assertIn("host-check --ask", block)
+        for rc, started in (("3", False), ("0", True)):
+            d = self.fake_root()
+            (d / "Desktop").mkdir()
+            venv = d / "venv" / "bin"
+            venv.mkdir(parents=True)
+            (venv / "python").symlink_to(sys.executable)
+            (venv / "pyghidra-mcp").write_text(f'#!/bin/bash\necho "$@" > "{d}/started"\n')
+            (venv / "pyghidra-mcp").chmod(0o755)
+            env = dict(os.environ, HOME=str(d), FAKE_RC=rc)
+            subprocess.run(["bash", "-c", f'G=/g JDK=/jdk VENV="{d}/venv" ROOT="{d}/root"\n{block}'],
+                           env=env, check=True, timeout=30)
+            launcher = d / "Desktop" / "Ghidra Live (Claude).command"
+            r = subprocess.run(["bash", str(launcher)], env=env, stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual((d / "root" / "checked").read_text(), "host-check --ask")
+            self.assertEqual((d / "started").exists(), started, (rc, r.stdout, r.stderr))
+            if started:
+                self.assertIn("-p 8765", (d / "started").read_text())
+
+    @unittest.skipUnless(sys.platform == "win32", "cmd launcher (Windows)")
+    def test_windows_launcher(self):
+        ps = (REPO / "install-windows.ps1").read_text(encoding="utf-8")
+        start = ps.index('Write-Utf8 "$Desktop\\Ghidra Live (Claude).cmd" @"')
+        body = ps[ps.index("\n", start) + 1:ps.index('\n"@', start)]
+        self.assertIn("host-check --ask", body)
+        for rc, started in (("3", False), ("0", True)):
+            d = self.fake_root()
+            text = body
+            for var, val in (("$Ghidra", r"C:\g"), ("$Jdk", r"C:\jdk"), ("$Py", sys.executable),
+                             ("$Root", str(d / "root")), ("$LiveProject", str(d / "live"))):
+                text = text.replace(var, val)
+            # pyghidra-mcp itself is not here: the line that starts it leaves a mark instead
+            lines = [f'echo %* > "{d}\\started"' if "pyghidra-mcp.exe" in ln else ln
+                     for ln in text.splitlines()]
+            self.assertTrue(any("started" in ln for ln in lines))
+            launcher = d / "launcher.cmd"
+            launcher.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
+            r = subprocess.run(["cmd", "/d", "/c", str(launcher)], env=dict(os.environ, FAKE_RC=rc),
+                               input="\r\n\r\n", capture_output=True, text=True, timeout=60)
+            self.assertEqual((d / "root" / "checked").read_text(), "host-check --ask", r.stdout + r.stderr)
+            self.assertEqual((d / "started").exists(), started, (rc, r.stdout, r.stderr))
+
+
 class CtlTest(unittest.TestCase):
     def test_window_list(self):
         ctl = load_ctl()

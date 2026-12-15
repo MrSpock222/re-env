@@ -24,6 +24,10 @@ outside are copied into ~/re-env/gui-share first. The tools never write to your 
   python re_gui.py start                 fetch or build if needed, then start (stops nothing else)
   python re_gui.py stop
   python re_gui.py status                JSON: running, url, mcp
+  python re_gui.py host-check [--ask]    for the desktop launcher "Ghidra Live (Claude)": exit 3
+                                         and a German note when Ghidra Live already runs (in
+                                         this container or on port 8765), else 0; --ask offers
+                                         to open the container's screen in the browser
   python re_gui.py windows               JSON: the tool windows in the container
   python re_gui.py show TOOL [FILE] [--select START END] [--auto]
                                          TOOL: ghidra, imhex, die
@@ -378,6 +382,57 @@ def start(log=print) -> str:
     return "gestartet: " + URL
 
 
+HOST_PORT = 8765     # the desktop launcher "Ghidra Live (Claude)" always serves here
+BUSY = 3             # host-check: do not start Ghidra Live on the host
+
+
+def host_check(ask: bool = False) -> int:
+    """For the desktop launcher "Ghidra Live (Claude)" (Ghidra Live on the host), before it
+    starts pyghidra-mcp on port 8765: 0 = go ahead; BUSY = Ghidra Live already runs, in the
+    tool container (which also holds the Live project) or in another host window, and the
+    launcher would only die with "address already in use". Prints why, in German. ask:
+    offer to open the container's screen in the browser (only in a terminal)."""
+    try:
+        sys.stdout.reconfigure(errors="replace")   # Windows console code pages
+    except (AttributeError, ValueError):
+        pass
+    busy = _port_open(HOST_PORT)
+    if not busy and not MARK.is_file():
+        return 0
+    try:
+        in_container = state() == "running"
+    except (OSError, subprocess.SubprocessError):   # no docker CLI, Docker Desktop hangs
+        in_container = False
+    stop_cmd = f'"{sys.executable}" "{Path(__file__).resolve()}" stop'
+    if in_container:
+        print("Ghidra Live läuft schon im Tool-Container (re-env-gui) und belegt Port "
+              f"{HOST_PORT}.\nClaude und die ARTEX-Agenten arbeiten mit diesem Ghidra; ein zweites "
+              "auf dem Rechner\nwürde nur mit \"Port belegt\" abstürzen. Deshalb startet hier nichts.\n\n"
+              "  Ansehen und bedienen: in der Kontrollzentrale (Tool-Monitor)\n"
+              f"  oder im Browser: {URL}\n\n"
+              "  Lieber das Ghidra-Fenster direkt auf dem Rechner? Erst den Tool-Container beenden:\n"
+              f"    {stop_cmd}\n"
+              "  dann diesen Starter erneut öffnen.")
+        if ask and sys.stdin and sys.stdin.isatty():
+            try:
+                yes = input("\nTool-Ansicht jetzt im Browser öffnen? [j/N] ").strip().lower() in ("j", "ja", "y", "yes")
+            except EOFError:
+                yes = False
+            if yes:
+                import webbrowser  # noqa: PLC0415
+                webbrowser.open(URL)
+        return BUSY
+    if busy:
+        find = (f"netstat -ano | findstr :{HOST_PORT}" if WIN
+                else f"lsof -nP -iTCP:{HOST_PORT} -sTCP:LISTEN")
+        print(f"Port {HOST_PORT} ist schon belegt: Ghidra Live läuft vermutlich bereits auf diesem Rechner\n"
+              "(ein anderes Fenster \"Ghidra Live (Claude)\"). Claude nutzt das laufende; ein zweites\n"
+              "würde nur mit \"Port belegt\" abstürzen. Deshalb startet hier nichts.\n\n"
+              f"  Wer den Port belegt: {find}")
+        return BUSY
+    return 0   # only a stale start mark of the container
+
+
 def stop() -> str:
     MARK.unlink(missing_ok=True)
     r = _run(["docker", "rm", "-f", NAME], timeout=60)
@@ -454,6 +509,8 @@ def main() -> None:
             print(stop())
         elif c == "status":
             print(json.dumps(status()))
+        elif c == "host-check":
+            sys.exit(host_check(ask="--ask" in a))
         elif c == "windows":
             print(json.dumps(windows()))
         elif c == "show" and len(a) >= 2:

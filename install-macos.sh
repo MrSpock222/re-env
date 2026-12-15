@@ -341,6 +341,12 @@ cat > "$HOME/Desktop/Ghidra Live (Claude).command" <<EOF
 #!/bin/bash
 printf '\033]0;Ghidra Live (Claude)\007'
 export GHIDRA_INSTALL_DIR="$G" JAVA_HOME="$JDK"
+# Ghidra Live already up (tool container re_gui.py, or another launcher window) holds port
+# 8765: say so instead of starting a second one that dies with "address already in use".
+if [ -f "$ROOT/re_gui.py" ]; then
+  "$VENV/bin/python" "$ROOT/re_gui.py" host-check --ask
+  if [ \$? = 3 ]; then echo; read -r -p "Enter schließt das Fenster " _; exit 0; fi
+fi
 echo 'Ghidra opens in a moment. Claude connects via the MCP server "ghidra-live".'
 "$VENV/bin/pyghidra-mcp" --gui -t streamable-http -p 8765 --project-path "$ROOT/ghidra-live" --project-name Live
 EOF
