@@ -85,6 +85,35 @@ default, because the safeguards of other models refused parts of ARTEX's pentest
 Switching back with "ARTEX per Claude Code" sets `ARTEX_ENGINE=claude-code`, starts the
 launcher again and ignores the API key (the profiles keep it for the next switch).
 
+#### DeepSeek V4.1 Flash through AI/ML API
+
+API mode can also use DeepSeek V4.1 Flash (model id `deepseek/deepseek-v4.1-flash-1214`, the
+build of 2026-12-14) through [AI/ML API](https://aimlapi.com), an OpenAI-compatible provider.
+ARTEX talks to it with its own `openai` profile format (`https://api.aimlapi.com/v1`, chat
+completions with tools); its OpenAI client passes DeepSeek's `reasoning_content` back between
+turns, which DeepSeek's thinking mode needs.
+
+| | macOS | Windows |
+|---|---|---|
+| Set up / start | `bash artex.sh --aimlapi --no-update` | `artex.ps1 -AimlApi -NoUpdate` |
+| Other AI/ML API key | `bash artex.sh --aimlapi --new-api-key` | `artex.ps1 -AimlApi -NewApiKey` |
+
+- the first time it asks for the AI/ML API key (hidden input; create one at
+  https://aimlapi.com/app/keys), checks it with a one-token request and stores it in
+  `~/re-env/artex-claude/aimlapi-api-key` (readable by you only, never in a repository)
+- it creates the profiles "AI/ML API - DeepSeek V4.1 Flash 1214 - medium / high / max" (1M
+  context, AI/ML API's list prices of 2026-12-15 so ARTEX's budget counts: $0.3174 input,
+  $1.2696 output, $0.006348 cached input per 1M tokens) and lets ARTEX send one test request.
+  "... - high" becomes the active profile only when no API profile is active yet; otherwise
+  pick DeepSeek per task
+- per task: RE Start `--model deepseek` (or "deepseek" in its model question) and the
+  Kontrollzentrale's model buttons offer DeepSeek once the key is stored; in the console, the
+  task's LLM settings. Effort `xhigh` becomes `max` (DeepSeek has no xhigh)
+- Anthropic and AI/ML API can both be set up; "ARTEX per API" (`--api` / `-Api`) then
+  refreshes the profiles of every provider whose key is stored. With only the AI/ML API key,
+  RE Start offers only DeepSeek and uses it as the default model
+- DeepSeek runs only in API mode, never under the Claude Code launcher
+
 On Docker Desktop the original desktop overlay breaks sandbox Bash (`chdir to cwd
 ("/workspace/i<N>") ... no such file`): ARTEX creates run directories in a volume while the
 runner mounts the host `./data/tasks` into the workers. artex-claude mounts the host folder

@@ -7,7 +7,7 @@ The app starts this once and talks to it over stdin/stdout, one JSON object per 
   event     {"event": "preflight", ...}             (pushed while a command runs)
 
 Commands
-  hello                      platform, paths, ARTEX address, models and efforts
+  hello                      platform, paths, ARTEX address, models (those that can run now) and efforts
   status                     cheap health of every part (Docker cached 20 s), sandbox state,
                              open agent runs in ARTEX
   preflight                  RE Start's checks in order, starting what is missing; one
@@ -94,7 +94,7 @@ def cmd_hello(_a: dict) -> dict:
         "artex_url": rs.ARTEX_URL,
         "python": sys.executable,
         "re_start": str(HERE / "re_start.py"),
-        "models": [{"key": k, "id": v[0], "label": v[1]} for k, v in rs.MODELS.items()],
+        "models": [{"key": k, "id": v[0], "label": v[1]} for k, v in rs.available_models().items()],
         "efforts": rs.EFFORTS,
         "installed": (rs.ARTEX_DIR / "docker-compose.claude.yml").is_file(),
         "password": (rs.ARTEX_DIR / ".claude-mcp").is_file(),

@@ -77,6 +77,46 @@ class ReStartTest(unittest.TestCase):
             rs.ENGINE_FILE.unlink()
             rs.API_KEY_FILE.unlink(missing_ok=True)
 
+    def test_aimlapi_deepseek(self):
+        """DeepSeek V4.1 Flash through AI/ML API: API mode only, OpenAI-compatible profiles with
+        the AI/ML API key, offered only once that key is stored, no xhigh effort."""
+        aiml = rs.PROVIDERS["aimlapi"]["key_file"]
+        rs.ENGINE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        self.assertNotIn("deepseek", rs.available_models())       # Claude Code engine
+        with self.assertRaises(RuntimeError):
+            rs.ensure_profile(FakeClient(), "deepseek", "high", profiles=[])
+        rs.ENGINE_FILE.write_text("api\n", encoding="utf-8")
+        try:
+            self.assertEqual(rs.profile_name("deepseek", "xhigh"), "AI/ML API - DeepSeek V4.1 Flash 1214 - max")
+            with self.assertRaises(RuntimeError):   # no AI/ML API key yet
+                rs.ensure_profile(FakeClient(), "deepseek", "high", profiles=[])
+            rs.store_api_key("aiml-test", "aimlapi")
+            if not rs.WIN:
+                self.assertEqual(aiml.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(list(rs.available_models()), ["deepseek"])   # only that key stored
+            self.assertEqual(rs.default_model(), "deepseek")
+            c = FakeClient()
+            c.request = lambda m, path, body=None: (c.calls.append((m, path, body)), (200, '{"id": 9}'))[1]
+            self.assertEqual(rs.ensure_profile(c, "deepseek", "high", profiles=[]), "9")
+            body = c.calls[-1][2]
+            self.assertEqual(body["format"], "openai")
+            self.assertEqual(body["base_url"], "https://api.aimlapi.com/v1")
+            self.assertEqual(body["model"], "deepseek/deepseek-v4.1-flash-1214")
+            self.assertEqual(body["api_key"], "aiml-test")
+            self.assertEqual(body["context_window_k"], 1024)
+            # an existing profile is reused, and Anthropic models stay out without their key
+            got = rs.ensure_profile(FakeClient(), "deepseek", "high",
+                                    profiles=[{"id": 3, "name": "AI/ML API - DeepSeek V4.1 Flash 1214 - high"}])
+            self.assertEqual(got, "3")
+            rs.store_api_key("sk-ant-test")
+            self.assertIn("opus", rs.available_models())
+            self.assertEqual(rs.default_model(), "opus")
+            self.assertEqual(rs.profile_name("opus", "high"), "Anthropic API - Opus 5.5 - high")
+        finally:
+            rs.ENGINE_FILE.unlink()
+            rs.API_KEY_FILE.unlink(missing_ok=True)
+            aiml.unlink(missing_ok=True)
+
     def test_log_window_is_skipped_inside_the_app(self):
         os.environ["RE_ENV_KZ"] = "1"
         try:
