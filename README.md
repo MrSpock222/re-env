@@ -161,7 +161,13 @@ for Screen Recording (for the live picture). Details, build and tests:
 ## Live mode
 
 1. Double-click **Ghidra Live (Claude)** on the desktop. Ghidra opens with the project
-   `Live` and serves MCP on `127.0.0.1:8765`.
+   `Live` and serves MCP on `127.0.0.1:8765`. If Ghidra Live already runs, in the tool
+   container (`re_gui.py`) or in another launcher window, the launcher starts nothing and
+   says so (in German): the container's Ghidra is in the Kontrollzentrale or at
+   http://127.0.0.1:6080/kz.html (it offers to open that page); for the window on the host,
+   stop the container first (`python ~/re-env/re_gui.py stop`, Windows
+   `%USERPROFILE%\re-env\venv\Scripts\python.exe %USERPROFILE%\re-env\re_gui.py stop`).
+   The check is `re_gui.py host-check` (exit 3 = already running), on macOS and Windows.
 2. Double-click **Claude RE-Protokoll** to watch every `re-tools` call and Claude's notes.
 3. In Claude Code, the `ghidra-live` tools (`open_program_in_gui`, `goto`, ...) move the
    Ghidra window while you watch.

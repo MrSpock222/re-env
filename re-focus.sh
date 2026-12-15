@@ -71,6 +71,15 @@ case "$TARGET" in
   ghidra)
     pid="$(pgrep -f 'pyghidra-mcp.*--gui' | head -1)"
     if [ -z "$pid" ]; then
+      # Ghidra Live in the tool container (re_gui.py): show it there, never start the host
+      # launcher next to it (it would stop at its "already running" note).
+      if [ "$MODE" = --start ] && [ -f "$ROOT/re_gui.py" ] && [ -x "$ROOT/venv/bin/python" ] \
+         && { "$ROOT/venv/bin/python" "$ROOT/re_gui.py" host-check >/dev/null 2>&1; [ $? = 3 ]; }; then
+        focus_event ghidra
+        "$ROOT/venv/bin/python" "$ROOT/re_gui.py" show ghidra >/dev/null 2>&1
+        echo "Ghidra Live runs already (tool container: Kontrollzentrale or http://127.0.0.1:6080/kz.html, or another window)"
+        exit 0
+      fi
       if [ "$MODE" = --start ] && [ -f "$HOME/Desktop/Ghidra Live (Claude).command" ]; then
         open "$HOME/Desktop/Ghidra Live (Claude).command"
         echo "Ghidra Live is starting (about 30 s); the window comes up in front"

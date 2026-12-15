@@ -353,6 +353,14 @@ chcp 65001 >nul
 title Ghidra Live (Claude)
 set GHIDRA_INSTALL_DIR=$Ghidra
 set JAVA_HOME=$Jdk
+rem Ghidra Live already up (tool container re_gui.py, or another launcher window) holds port
+rem 8765: say so instead of starting a second one that dies with "address already in use".
+if exist "$Root\re_gui.py" "$Py" "$Root\re_gui.py" host-check --ask
+if "%ERRORLEVEL%"=="3" (
+  echo.
+  pause
+  exit /b 0
+)
 echo Ghidra opens in a moment. Claude connects via the MCP server "ghidra-live".
 echo Close any other Ghidra window that uses the same project first.
 "$Venv\Scripts\pyghidra-mcp.exe" --gui -t streamable-http -p 8765 --project-path "$LiveProject" --project-name Live
