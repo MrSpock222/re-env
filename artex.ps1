@@ -22,6 +22,12 @@
     and puts it on the "Anthropic API - <model> - <effort>" profiles ("... Opus 5.5 - high"
     becomes active). -NewApiKey asks again. Back to Claude Code: -Engine claude. The Claude
     subscription is never used as an API key.
+    -AimlApi: the same API mode, with AI/ML API (aimlapi.com, OpenAI-compatible) as the
+    provider: asks for its key (re_start.py --api-setup --provider aimlapi), stores it in
+    $Root\artex-claude\aimlapi-api-key (readable by you only) and creates the "AI/ML API -
+    DeepSeek V4.1 Flash 1214 - <effort>" profiles (active only when no API profile is active
+    yet). -AimlApi -NewApiKey asks for that key again. Both providers can be set up at once;
+    a plain -Api later refreshes every provider whose key is stored.
   Engine "upstream": the original ARTEX release with prebuilt GHCR images; its agents need
     an LLM profile (API key) in ARTEX.
   The engine choice is remembered in $Root\artex-claude\engine; the nightly re-env update
@@ -40,6 +46,7 @@
   powershell -ExecutionPolicy Bypass -File artex.ps1 -ConnectClaude
   powershell -ExecutionPolicy Bypass -File artex.ps1 -Api -NoUpdate
   powershell -ExecutionPolicy Bypass -File artex.ps1 -Api -NewApiKey
+  powershell -ExecutionPolicy Bypass -File artex.ps1 -AimlApi
   powershell -ExecutionPolicy Bypass -File artex.ps1 -Engine claude -NoUpdate
   powershell -ExecutionPolicy Bypass -File artex.ps1 -Engine upstream -Tag v0.7.1
   powershell -ExecutionPolicy Bypass -File artex.ps1 -Stop
@@ -51,6 +58,7 @@ param(
   [switch]$Stop,
   [switch]$ConnectClaude,
   [switch]$Api,
+  [switch]$AimlApi,
   [switch]$NewApiKey,
   [switch]$NoUpdate
 )
@@ -99,7 +107,7 @@ function Set-EnvValue([string]$File, [string]$Key, [string]$Value) {
 
 # --- engine choice ------------------------------------------------------------------------
 New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
-if ($Api) { $Engine = 'api' }
+if ($Api -or $AimlApi) { $Engine = 'api' }
 if (-not $Engine) {
   $Engine = if (Test-Path $EngineFile) { (Get-Content $EngineFile -TotalCount 1).Trim() } else { 'claude' }
   if ($Engine -notin 'claude', 'api', 'upstream') { $Engine = 'claude' }
@@ -175,7 +183,7 @@ if ($Stop) {
 }
 if (-not $dockerUp) { throw 'Docker is not running: start Docker Desktop and run this again' }
 
-# --- API mode: key and "Anthropic API" profiles in ARTEX (asks for the key the first time) ---
+# --- API mode: key and "Anthropic API" / "AI/ML API" profiles in ARTEX (asks for the key the first time) ---
 function Invoke-ApiSetup {
   if (-not (Test-Path $Py)) { Warn 'no re-env venv: run install-windows.ps1 first, then this again with -Api'; return }
   if (-not (Test-Path (Join-Path $Dir '.claude-mcp'))) {
@@ -184,13 +192,14 @@ function Invoke-ApiSetup {
   }
   $rs = Join-Path $PSScriptRoot 're_start.py'
   if (-not (Test-Path $rs)) { $rs = Join-Path $Root 're_start.py' }
-  $a = @($rs, '--api-setup')
+  $provider = if ($AimlApi) { 'aimlapi' } else { 'auto' }
+  $a = @($rs, '--api-setup', '--provider', $provider)
   if ($NewApiKey) { $a += '--new-api-key' }
   $ErrorActionPreference = 'Continue'
   & $Py @a
   $code = $LASTEXITCODE
   $ErrorActionPreference = 'Stop'
-  if ($code -ne 0) { Warn 'API setup not finished; run again: artex.ps1 -Api -NewApiKey' }
+  if ($code -ne 0) { Warn "API setup not finished; run again: artex.ps1 $(if ($AimlApi) { '-AimlApi' } else { '-Api' }) -NewApiKey" }
 }
 
 # --- Claude Code MCP server "artex" -----------------------------------------------------
@@ -333,7 +342,7 @@ try {
     Start-Sleep -Seconds 2
   }
   if (-not $ok) { Warn "no answer from http://127.0.0.1:8787/api/health yet; check: docker $($ComposeArgs -join ' ') logs --tail=120 artex" }
-  else { Say "running ($Engine engine$(if ($Engine -eq 'api') { ': ARTEX agents call the Anthropic API' })) -> http://localhost:8787" }
+  else { Say "running ($Engine engine$(if ($Engine -eq 'api') { ': ARTEX agents call the LLM API of their profile' })) -> http://localhost:8787" }
   if ($fresh) {
     # The token line appears shortly after the health check answers.
     $ErrorActionPreference = 'Continue'

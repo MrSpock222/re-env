@@ -20,6 +20,12 @@
 #   "Anthropic API - <model> - <effort>" profiles ("... Opus 5.5 - high" becomes active).
 #   --new-api-key asks again. Back to Claude Code: --engine claude. The Claude subscription
 #   is never used as an API key.
+#   --aimlapi: the same API mode, with AI/ML API (aimlapi.com, OpenAI-compatible) as the
+#   provider: asks for its key (re_start.py --api-setup --provider aimlapi), stores it in
+#   ~/re-env/artex-claude/aimlapi-api-key (mode 600) and creates the "AI/ML API - DeepSeek
+#   V4.1 Flash 1214 - <effort>" profiles (active only when no API profile is active yet).
+#   --aimlapi --new-api-key asks for that key again. Both providers can be set up at once; a
+#   plain --api later refreshes every provider whose key is stored.
 # Engine "upstream": the original ARTEX release with prebuilt GHCR images; its agents need an
 #   LLM profile (API key) in ARTEX.
 # The engine choice is remembered in ~/re-env/artex-claude/engine; the nightly re-env update
@@ -32,7 +38,7 @@
 # registers the Claude Code MCP server "artex" (artex_mcp.py). --connect-claude asks once for
 # the console password (hidden input), checks it and stores it in ~/re-env/artex/.claude-mcp
 # (mode 600); the launcher uses the same file.
-# Usage: bash artex.sh [--engine claude|api|upstream | --api] [--new-api-key] [--no-update]
+# Usage: bash artex.sh [--engine claude|api|upstream | --api | --aimlapi] [--new-api-key] [--no-update]
 #                      [--tag vX.Y.Z] [--stop] [--connect-claude]
 set -euo pipefail
 
@@ -45,11 +51,12 @@ FORK_REPO=https://github.com/MrSpock222/artex-claude.git
 LABEL=com.re-env.artex-claude-launcher
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 PY="$ROOT/venv/bin/python"
-ENGINE=""; TAG=""; STOP=0; CONNECT=0; NEWKEY=0; NOUPDATE=0
+ENGINE=""; TAG=""; STOP=0; CONNECT=0; NEWKEY=0; NOUPDATE=0; PROVIDER=auto
 while [ $# -gt 0 ]; do
   case "$1" in
     --engine) ENGINE="$2"; shift ;; --tag) TAG="$2"; shift ;; --stop) STOP=1 ;; --connect-claude) CONNECT=1 ;;
-    --api) ENGINE=api ;; --new-api-key) NEWKEY=1 ;; --no-update) NOUPDATE=1 ;;
+    --api) ENGINE=api ;; --aimlapi) ENGINE=api; PROVIDER=aimlapi ;; --new-api-key) NEWKEY=1 ;;
+    --no-update) NOUPDATE=1 ;;
     *) echo "unknown option $1"; exit 2 ;;
   esac
   shift
@@ -142,7 +149,7 @@ fi
 
 # --- Claude Code MCP server "artex" -----------------------------------------------------------
 HERE="$(cd "$(dirname "$0")" && pwd)"
-# API mode: key and "Anthropic API" profiles in ARTEX (asks for the key the first time).
+# API mode: key and "Anthropic API" / "AI/ML API" profiles in ARTEX (asks for the key the first time).
 api_setup() {
   [ -x "$PY" ] || { warn "no re-env venv: run install-macos.sh first, then: bash artex.sh --api"; return 0; }
   if [ ! -f "$DIR/.claude-mcp" ]; then
@@ -150,8 +157,9 @@ api_setup() {
     return 0
   fi
   local rs="$HERE/re_start.py"; [ -f "$rs" ] || rs="$ROOT/re_start.py"
-  local extra=(); [ "$NEWKEY" = 1 ] && extra=(--new-api-key)
-  "$PY" "$rs" --api-setup "${extra[@]+"${extra[@]}"}" || warn "API setup not finished; run again: bash artex.sh --api --new-api-key"
+  local extra=(--provider "$PROVIDER"); [ "$NEWKEY" = 1 ] && extra+=(--new-api-key)
+  local again="--api"; [ "$PROVIDER" = aimlapi ] && again="--aimlapi"
+  "$PY" "$rs" --api-setup "${extra[@]}" || warn "API setup not finished; run again: bash artex.sh $again --new-api-key"
 }
 register_mcp() {
   cp "$HERE/artex_mcp.py" "$ROOT/"
@@ -283,7 +291,7 @@ for _ in $(seq 60); do
   if curl -fsS -m 3 http://127.0.0.1:8787/api/health 2>/dev/null | grep -q '"ok":true'; then OK=1; break; fi
   sleep 2
 done
-if [ "$OK" = 1 ]; then say "running ($ENGINE engine$([ "$ENGINE" = api ] && echo ': ARTEX agents call the Anthropic API')) -> http://localhost:8787"
+if [ "$OK" = 1 ]; then say "running ($ENGINE engine$([ "$ENGINE" = api ] && echo ': ARTEX agents call the LLM API of their profile')) -> http://localhost:8787"
 else warn "no answer from http://127.0.0.1:8787/api/health yet; check: ${COMPOSE[*]} logs --tail=120 artex"; fi
 if [ "$FRESH" = 1 ]; then
   TOKEN=""

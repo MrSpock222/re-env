@@ -104,7 +104,9 @@ own or are allowed in writing to test. Install, Claude Code connection, updates 
 notes: [docs/artex.md](docs/artex.md). To run ARTEX the original way with an Anthropic API key
 instead, use the desktop icon **ARTEX per API** (`bash artex.sh --api --no-update` /
 `artex.ps1 -Api -NoUpdate`); **ARTEX per Claude Code** switches back
-([details](docs/artex.md#artex-per-api-switch-windows-and-macos)).
+([details](docs/artex.md#artex-per-api-switch-windows-and-macos)). DeepSeek V4.1 Flash through
+AI/ML API: `bash artex.sh --aimlapi` / `artex.ps1 -AimlApi`
+([details](docs/artex.md#deepseek-v41-flash-through-aiml-api)).
 
 To test the whole chain, [testtargets/vulnvault](testtargets/vulnvault/README.md) is a small,
 local, deliberately vulnerable program with a ready goal; the agents should find and exploit
