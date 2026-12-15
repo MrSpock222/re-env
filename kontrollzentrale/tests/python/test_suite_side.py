@@ -77,6 +77,13 @@ class ReStartTest(unittest.TestCase):
             rs.ENGINE_FILE.unlink()
             rs.API_KEY_FILE.unlink(missing_ok=True)
 
+    def test_clean_api_key(self):
+        """Pasted keys lose bracketed-paste markers, line breaks, spaces and quotes."""
+        self.assertEqual(rs.clean_api_key("\x1b[200~sk-abc_123\x1b[201~\n"), "sk-abc_123")
+        self.assertEqual(rs.clean_api_key("[200~abc[201~"), "abc")
+        self.assertEqual(rs.clean_api_key(' "Bearer abc" '), "abc")
+        self.assertEqual(rs.clean_api_key("ab\tc\r"), "abc")
+
     def test_aimlapi_deepseek(self):
         """DeepSeek V4.1 Flash through AI/ML API: API mode only, OpenAI-compatible profiles with
         the AI/ML API key, offered only once that key is stored, no xhigh effort."""
