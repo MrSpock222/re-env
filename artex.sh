@@ -27,7 +27,10 @@
 #   becomes the active profile. --aimlapi --new-api-key asks for that key again. Both
 #   providers can be set up at once: --api makes the Anthropic profile active, --aimlapi the
 #   AI/ML API one; without either (the nightly update) the profiles of every provider whose
-#   key is stored are refreshed and the active one stays.
+#   key is stored are refreshed and the active one stays. The two are kept apart: ARTEX's
+#   failover holds only profiles of the active provider (AI/ML API: the selected model is
+#   retried, then Qwen4 as backup; never a Claude profile), and --engine claude makes a
+#   Claude profile the active one again (re_start.py --claude-setup).
 # Engine "upstream": the original ARTEX release with prebuilt GHCR images; its agents need an
 #   LLM profile (API key) in ARTEX.
 # The engine choice is remembered in ~/re-env/artex-claude/engine; the nightly re-env update
@@ -163,6 +166,12 @@ api_setup() {
   local again="--api"; [ "$PROVIDER" = aimlapi ] && again="--aimlapi"
   "$PY" "$rs" --api-setup "${extra[@]}" || warn "API setup not finished; run again: bash artex.sh $again --new-api-key"
 }
+# Claude Code engine: a Claude profile is the active one again (after "ARTEX per DeepSeek").
+claude_setup() {
+  [ -x "$PY" ] && [ -f "$DIR/.claude-mcp" ] || return 0
+  local rs="$HERE/re_start.py"; [ -f "$rs" ] || rs="$ROOT/re_start.py"
+  "$PY" "$rs" --claude-setup || warn "could not set the Claude Code profile; RE Start does it at its next start"
+}
 register_mcp() {
   cp "$HERE/artex_mcp.py" "$ROOT/"
   [ -x "$PY" ] || { warn "no re-env venv: run install-macos.sh first, then this again for the MCP server"; return 0; }
@@ -184,7 +193,7 @@ if [ "$CONNECT" = 1 ]; then
   ( umask 077; printf '%s\n' "$PW" > "$DIR/.claude-mcp" )
   PW=""; BODY=""
   register_mcp
-  if [ "$ENGINE" = claude ]; then start_launcher; fi
+  if [ "$ENGINE" = claude ]; then start_launcher; claude_setup; fi
   if [ "$ENGINE" = api ]; then api_setup; fi
   say "password stored in $DIR/.claude-mcp; Claude Code can use ARTEX after a restart"
   exit 0
@@ -307,7 +316,7 @@ if [ "$FRESH" = 1 ]; then
 fi
 register_mcp
 [ -f "$DIR/.claude-mcp" ] || say "to let Claude Code drive ARTEX: set the console password, then run: bash artex.sh --connect-claude"
-if [ "$ENGINE" = claude ]; then start_launcher; fi
+if [ "$ENGINE" = claude ]; then start_launcher; [ "$OK" = 1 ] && claude_setup; fi
 if [ "$ENGINE" = api ] && [ "$OK" = 1 ]; then api_setup; fi
 # Images that are no longer used.
 KEEP='^$'

@@ -114,7 +114,19 @@ turns, which DeepSeek's thinking mode needs.
   Anthropic profile active, "ARTEX per DeepSeek" the AI/ML API one; the nightly update
   refreshes the profiles of every provider whose key is stored and leaves the active one.
   With only the AI/ML API key, RE Start offers only its models and uses the first as default
-- DeepSeek runs only in API mode, never under the Claude Code launcher
+- kept apart from Claude: DeepSeek and Qwen run only in API mode, never under the Claude Code
+  launcher, and no Claude profile is a fallback for them. The setup switches ARTEX's failover
+  on (System, LLM: pool and "bind fallback") with a chain of only two profiles: the active
+  AI/ML API profile and the backup model, currently Qwen4 (the first of Qwen4 Max, Qwen4 35B
+  A3B, Qwen4 35B A3B Uncensored the key may use, effort high). Every other profile ("Claude
+  Code", "Anthropic API", other efforts) is excluded from the chain, and so is every profile RE
+  Start creates later. On an error ARTEX first retries the selected model itself (built in: 3
+  connection attempts on timeouts/429/5xx, 2 on a broken or empty stream) and only then asks
+  the backup; this also holds for a task with its own profile. Without a backup model the
+  failover is off. "ARTEX per API" does the same for Anthropic (no backup, failover off), and
+  "ARTEX per Claude Code" makes "Claude Code - Opus 5.5 - high" the active profile again when
+  a DeepSeek/Qwen profile was active (`re_start.py --claude-setup`), since the launcher runs a
+  task without its own profile with the active profile's model
 - more AI/ML API models: DeepSeek V4.1 Flash 1214 Uncensored
   (`aimlapi/deepseek-v4.1-flash-1214-uncensored`, `--model deepseek-uncensored`), Qwen4 Max
   (`alibaba/qwen4-max`, `qwen4-max`), Qwen4 35B A3B (`alibaba/qwen4-35b-a3b`, `qwen4`) and

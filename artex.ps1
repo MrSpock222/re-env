@@ -29,7 +29,10 @@
     first one becomes the active profile. -AimlApi -NewApiKey asks for that key again. Both
     providers can be set up at once: -Api makes the Anthropic profile active, -AimlApi the
     AI/ML API one; without either (the nightly update) the profiles of every provider whose
-    key is stored are refreshed and the active one stays.
+    key is stored are refreshed and the active one stays. The two are kept apart: ARTEX's
+    failover holds only profiles of the active provider (AI/ML API: the selected model is
+    retried, then Qwen4 as backup; never a Claude profile), and -Engine claude makes a
+    Claude profile the active one again (re_start.py --claude-setup).
   Engine "upstream": the original ARTEX release with prebuilt GHCR images; its agents need
     an LLM profile (API key) in ARTEX.
   The engine choice is remembered in $Root\artex-claude\engine; the nightly re-env update
@@ -204,6 +207,18 @@ function Invoke-ApiSetup {
   if ($code -ne 0) { Warn "API setup not finished; run again: artex.ps1 $(if ($AimlApi) { '-AimlApi' } else { '-Api' }) -NewApiKey" }
 }
 
+# Claude Code engine: a Claude profile is the active one again (after "ARTEX per DeepSeek").
+function Invoke-ClaudeSetup {
+  if (-not (Test-Path $Py) -or -not (Test-Path (Join-Path $Dir '.claude-mcp'))) { return }
+  $rs = Join-Path $PSScriptRoot 're_start.py'
+  if (-not (Test-Path $rs)) { $rs = Join-Path $Root 're_start.py' }
+  $ErrorActionPreference = 'Continue'
+  & $Py $rs --claude-setup
+  $code = $LASTEXITCODE
+  $ErrorActionPreference = 'Stop'
+  if ($code -ne 0) { Warn 'could not set the Claude Code profile; RE Start does it at its next start' }
+}
+
 # --- Claude Code MCP server "artex" -----------------------------------------------------
 function Register-ArtexMcp {
   Copy-Item (Join-Path $PSScriptRoot 'artex_mcp.py') $Root -Force
@@ -230,7 +245,7 @@ if ($ConnectClaude) {
   # Readable by the current user only.
   & icacls $file /inheritance:r /grant:r "$($env:USERNAME):(R,W)" *> $null
   Register-ArtexMcp
-  if ($Engine -eq 'claude') { Start-Launcher }
+  if ($Engine -eq 'claude') { Start-Launcher; Invoke-ClaudeSetup }
   if ($Engine -eq 'api') { Invoke-ApiSetup }
   Say "password stored in $file; Claude Code can use ARTEX after a restart"
   return
@@ -363,7 +378,7 @@ try {
   if (-not (Test-Path (Join-Path $Dir '.claude-mcp'))) {
     Say 'to let Claude Code drive ARTEX: set the console password, then run this script with -ConnectClaude'
   }
-  if ($Engine -eq 'claude') { Start-Launcher }
+  if ($Engine -eq 'claude') { Start-Launcher; if ($ok) { Invoke-ClaudeSetup } }
   if ($Engine -eq 'api' -and $ok) { Invoke-ApiSetup }
   # Images that are no longer used.
   $ErrorActionPreference = 'Continue'
