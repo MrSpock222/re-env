@@ -127,6 +127,19 @@ turns, which DeepSeek's thinking mode needs.
   "ARTEX per Claude Code" makes "Claude Code - Opus 5.5 - high" the active profile again when
   a DeepSeek/Qwen profile was active (`re_start.py --claude-setup`), since the launcher runs a
   task without its own profile with the active profile's model
+- seeing the backup at work (Niklas' wish 2026-12-15): the Kontrollzentrale shows a block
+  "Modelle" for the current task with the model each agent (Main, Planner, Worker, Goals, Side
+  Quests) used for its last call and when. A call on another model than the selected one is
+  marked BACKUP in violet; while one in the last 10 minutes was, or the selected model is
+  blocked by ARTEX's breaker, a banner and the status bar say "BACKUP aktiv" with the agents,
+  the model, since when and why (DNS/Internet, timeout, 429, 401/402/403, 5xx). Each switch
+  and each switch back is a toast, a system notification (macOS and Windows), a line in
+  "Gerade" and a line "[Modell] ..." in the RE-Protokoll; `re_start.py --watch` prints the same.
+  Read only, from `/api/llm/pool` and ARTEX's call ledger `llm_usage` (local ARTEX; for ARTEX
+  on another machine only the selected model is known). Side Quests run on the model that
+  answered the agent last, so after a failover they show the backup too. After a short outage
+  ARTEX blocks the selected model for a while (breaker, about 12 min); System, LLM, pool reset
+  (or `POST /api/llm/pool/reset`) gives it back at once
 - more AI/ML API models: DeepSeek V4.1 Flash 1214 Uncensored
   (`aimlapi/deepseek-v4.1-flash-1214-uncensored`, `--model deepseek-uncensored`), Qwen4 Max
   (`alibaba/qwen4-max`, `qwen4-max`), Qwen4 35B A3B (`alibaba/qwen4-35b-a3b`, `qwen4`) and

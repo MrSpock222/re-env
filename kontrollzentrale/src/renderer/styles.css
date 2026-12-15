@@ -22,6 +22,8 @@
   --steel-dim: #2c4760;
   --live: #f0a830;
   --live-dim: rgba(240, 168, 48, .14);
+  --backup: #b58cf0;
+  --backup-dim: rgba(181, 140, 240, .16);
   --ok: #58b07e;
   --warn: #cdbb4e;
   --err: #e05a4e;
@@ -117,6 +119,23 @@ body.dragging { user-select: none; }
 .suite .detail { grid-column: 2; color: var(--text-3); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .suite li.err .detail { color: #e9958d; }
 
+/* which model works where; the backup model in violet (amber already means "an agent works here") */
+.model-banner { border-left: 2px solid var(--ok); padding: 3px 0 3px 9px; margin-bottom: 8px; font-size: 12.5px; }
+.model-banner .why { display: block; color: var(--text-3); font-size: 12px; }
+.model-banner.backup { border-left-color: var(--backup); background: var(--backup-dim); color: var(--text); }
+.model-banner.backup b { color: var(--backup); }
+.models { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+.models li { display: grid; grid-template-columns: 76px 1fr auto; column-gap: 8px; align-items: baseline; padding: 2px 0; font-size: 12.5px; }
+.models .who { color: var(--text-2); }
+.models .m { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.models .t { color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.models li.backup .m { color: var(--backup); }
+.models li.backup.old .m { opacity: .7; }
+.models li.error .t::after { content: " Fehler"; color: #e9958d; }
+.chip-backup { font: 600 10.5px/1 var(--cond); color: #170f22; background: var(--backup); padding: 2px 4px; border-radius: 2px; margin-right: 5px; letter-spacing: .03em; }
+.statusbar .cell.backup { color: var(--backup); }
+.state-dot.backup { background: var(--backup); box-shadow: 0 0 0 3px var(--backup-dim); }
+
 .run-name { font-weight: 500; margin: 0 0 2px; overflow-wrap: anywhere; }
 .run-meta { color: var(--text-3); font-size: 12px; margin: 0 0 10px; display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .run-meta .status { color: var(--text-2); }
@@ -140,6 +159,7 @@ body.dragging { user-select: none; }
 .now .who { grid-column: 1; color: var(--text-3); font-size: 11.5px; }
 .now .when { grid-row: 1; grid-column: 2; color: var(--text-3); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .now li.note .what { color: #e8dcc0; }
+.now li.model .what { color: var(--backup); }
 .now li.first .what { color: var(--text); }
 .tool-name { font-family: var(--mono); font-size: 12px; color: #b7c6d6; }
 
@@ -317,6 +337,7 @@ textarea.input { resize: vertical; min-height: 64px; line-height: 1.45; }
 .toast { max-width: 420px; padding: 9px 12px; background: var(--raised); border: 1px solid var(--line-2); border-left: 3px solid var(--steel); border-radius: var(--r); box-shadow: 0 10px 30px rgba(0, 0, 0, .45); font-size: 12.5px; }
 .toast.err { border-left-color: var(--err); }
 .toast.ok { border-left-color: var(--ok); }
+.toast.warn { border-left-color: var(--backup); }
 
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }

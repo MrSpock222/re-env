@@ -59,7 +59,7 @@
     hello: null, platform: 'macos', settings: {}, bridgeUp: false,
     status: null, preflight: null, preflightAt: 0, preflightOk: false,
     tasks: [], taskId: null, pinned: false, task: null, taskErr: '',
-    runs: [], run: null,
+    runs: [], run: null, llm: null,
     logs: Object.fromEntries(TERMS.map(([k]) => [k, []])), unread: {}, term: 'agents', filter: '',
     jobs: new Map(), now: [],
     focus: null, focusAt: 0,
@@ -188,6 +188,63 @@
     }
     renderStatusbar();
     renderConsoleDown();
+  }
+
+  // ---------------------------------------------------------------- which model works where
+  // Niklas (2026-12-15): see when ARTEX's failover puts the backup model to work, and for which
+  // agent. The bridge reads ARTEX's pool and its per-call ledger; switches come back as events.
+  const hhmm = (t) => new Date(t * 1000).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  const shortModel = (l) => String(l || '?').replace(/ V\d[\d.]* Flash \d{4}/, ' Flash').replace(/ 35B A3B/, '');
+
+  async function pollModels() {
+    if (!S.taskId || !part('artex') || !part('artex').ok) return;
+    try {
+      const st = await call('llm', { task: S.taskId }, 40000);
+      S.llm = st;
+      for (const e of st.events || []) announceModel(e);
+    } catch (e) {
+      S.llm = null;
+    }
+    renderModels();
+    renderStatusbar();
+  }
+
+  function announceModel(e) {
+    const text = e.text + (e.reason ? ` (Grund: ${e.reason})` : '');
+    toast(text, e.kind === 'backup' || e.kind === 'blocked' ? 'warn' : '');
+    pushNow({ t: Date.now(), text, kind: 'model', who: e.agent || '' });
+    try {
+      // a system notification too, so the switch is seen while the window is in the back
+      if (typeof Notification !== 'undefined') new Notification(e.kind === 'backup' || e.kind === 'blocked' ? 'Backup-Modell springt ein' : 'Hauptmodell arbeitet wieder', { body: text, silent: false });
+    } catch { /* no notifications here */ }
+  }
+
+  function renderModels() {
+    const box = $('#modelBox');
+    const st = S.llm;
+    $('#blkModels').hidden = !st || !st.primary || !st.primary.model;
+    if ($('#blkModels').hidden) return;
+    box.textContent = '';
+    $('#modelNote').textContent = S.taskId ? `Task #${S.taskId}` : '';
+    if (st.backup_active) {
+      const who = st.backup_agents && st.backup_agents.length ? st.backup_agents.join(', ') : 'alle Agenten';
+      const bk = (st.agents || []).find((a) => a.backup && a.recent);
+      box.append(h('div', { class: 'model-banner backup', role: 'status' },
+        h('b', { text: 'BACKUP aktiv' }), ` ${who}: ${bk ? shortModel(bk.model_label) : shortModel((st.backups[0] || {}).label)}`,
+        h('span', { class: 'why', text: [st.blocked ? `${shortModel(st.primary.label)} gesperrt, noch ${Math.max(1, Math.round(st.primary.cooldown / 60))} min` : '', bk ? `seit ${hhmm(bk.t)}` : '', st.reason ? `Grund: ${st.reason}` : ''].filter(Boolean).join(' · ') })));
+    } else {
+      box.append(h('div', { class: 'model-banner' }, `Alle auf ${shortModel(st.primary.label)}`,
+        h('span', { class: 'why', text: st.backups && st.backups.length ? `Backup bereit: ${st.backups.map((b) => shortModel(b.label)).join(', ')}` : 'kein Backup eingerichtet' })));
+    }
+    const ul = h('ul', { class: 'models' });
+    for (const a of st.agents || []) {
+      ul.append(h('li', { class: [a.backup ? 'backup' : '', a.backup && !a.recent ? 'old' : '', a.status === 'error' ? 'error' : ''].filter(Boolean).join(' '), title: `${a.profile}\nletzter Aufruf ${hhmm(a.t)}${a.status === 'error' ? ', mit Fehler' : ''}` },
+        h('span', { class: 'who', text: a.label }),
+        h('span', { class: 'm' }, a.backup ? h('span', { class: 'chip-backup', text: 'BACKUP' }) : null, shortModel(a.model_label).replace(/ Uncensored$/, '')),
+        h('span', { class: 't', text: hhmm(a.t) })));
+    }
+    if (!(st.agents || []).length) ul.append(h('li', {}, h('span', { class: 'who', text: st.usage ? 'Noch kein Aufruf' : 'Nur lokal sichtbar' })));
+    box.append(ul);
   }
 
   function part(key) {
@@ -1064,6 +1121,12 @@
     bar.append(cell(S.settings.embedTools ? 'Tools im Monitor' : 'Tools kommen nach vorn'));
     const running = [...S.jobs.values()].filter((j) => j.state === 'running').length;
     if (running) bar.append(cell(`${running} ${running === 1 ? 'Analyse' : 'Analysen'} überwacht`));
+    const st = S.llm;
+    if (st && st.primary && st.primary.model) {
+      bar.append(st.backup_active
+        ? h('span', { class: 'cell backup', title: st.reason || '' }, h('span', { class: 'state-dot backup' }), `BACKUP aktiv: ${shortModel(((st.agents || []).find((a) => a.backup && a.recent) || {}).model_label || (st.backups[0] || {}).label)}${st.backup_agents && st.backup_agents.length ? ` (${st.backup_agents.join(', ')})` : ''}`)
+        : cell(h('span', { class: 'state-dot ok' }), `Modell: ${shortModel(st.primary.label)}`));
+    }
     if (!S.bridgeUp) bar.append(cell(h('span', { class: 'state-dot err' }), 'keine Verbindung zur Suite'));
     bar.append(cell(S.hello ? `re-env ${S.hello.root}` : ''));
   }
@@ -1527,6 +1590,8 @@
     setInterval(pollTasks, 8000);
     setTimeout(pollTasks, 1200);
     setInterval(pollTask, 4000);
+    setInterval(pollModels, 10000);
+    setTimeout(pollModels, 2500);
     setInterval(pollSources, 3000);
     setInterval(pollGui, 5000);
     pollGui().then(pollSources);
