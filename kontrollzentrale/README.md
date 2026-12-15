@@ -66,6 +66,11 @@ once more after it.
   the task folder, or one analysis per file. A link to a file (`.exe`, `.dmg`, `.zip`, …)
   can be downloaded to `~/re-env/downloads/<date>/` and analysed as a file; it is never run.
   Meta/Instagram hosts are refused, as in RE Start.
+- **Modelle** (sidebar, API mode): which model Main, Planner, Worker, Goals and the Side Quests
+  of the current task used last, the backup model in violet with "BACKUP", a banner and a
+  status bar cell "BACKUP aktiv: <model> (<agents>)" with since when and why, and a toast plus
+  a system notification when ARTEX's failover switches to the backup or back (also in
+  "Gerade" and the RE-Protokoll). Details: `docs/artex.md`, DeepSeek section.
 - Each analysis runs `re_start.py` with the same options (`--no-browser`, and
   `--no-preflight` when the suite was checked in the last 20 minutes). Its output is in the
   terminal **Analysen**, and it keeps watching the task (restarts what falls over) while the

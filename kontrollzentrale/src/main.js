@@ -438,6 +438,8 @@ if (!app.requestSingleInstanceLock()) {
       win.focus();
     }
   });
+  // Windows shows notifications (the backup-model switch) only for an app with an id
+  if (process.platform === 'win32') app.setAppUserModelId('dev.re-env.kontrollzentrale');
   app.whenReady().then(() => {
     P.fixPath();
     loadSettings();

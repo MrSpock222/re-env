@@ -43,8 +43,37 @@ test('busy run: status, task, agents, monitor and terminals', async () => {
   await page.fill('#termFilter', 'hexdump');
   const visible = await page.locator('#term .ln:not(.hidden)').count();
   assert.ok(visible >= 1 && visible < 6, `filter keeps the matching lines (${visible})`);
+  // the task (with its approvals) comes with the next task poll, every 4 s
+  await page.waitForSelector('#blkApprovals:not([hidden]) .approval', { timeout: 6000 }).catch(() => {});
   assert.equal(await page.locator('#blkApprovals:not([hidden]) .approval').count(), 1);
   await page.screenshot({ path: path.join(OUT, 'busy-macos.png') });
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('models: every agent shows its model, the backup is marked and announced', async () => {
+  const { page, errors } = await open('scene=busy&platform=macos&llm=backup');
+  await page.evaluate(() => { window.__notes = []; window.Notification = function (title, o) { window.__notes.push([title, o.body]); }; });
+  // first look: all on the selected model
+  await page.waitForSelector('#blkModels:not([hidden]) .models li', { timeout: 8000 });
+  assert.match(await page.textContent('#blkModels .model-banner'), /Alle auf DeepSeek Flash Uncensored/);
+  assert.equal(await page.locator('#blkModels .models li').count(), 5);
+  assert.equal(await page.locator('#blkModels .models li.backup').count(), 0);
+  assert.match(await page.textContent('#statusbar'), /Modell: DeepSeek Flash Uncensored/);
+  // second look: the failover put Qwen to work for Main and Worker
+  await page.waitForSelector('#blkModels .model-banner.backup', { timeout: 14000 });
+  assert.match(await page.textContent('#blkModels .model-banner'), /BACKUP aktiv Main, Worker: Qwen4 Uncensored/);
+  assert.match(await page.textContent('#blkModels .model-banner .why'), /gesperrt.*Grund: AI\/ML API nicht erreichbar/);
+  const rows = await page.$$eval('#blkModels .models li', (l) => l.map((x) => [x.querySelector('.who').textContent, x.classList.contains('backup'), x.querySelector('.m').textContent]));
+  assert.deepEqual(rows.filter((r) => r[1]).map((r) => r[0]), ['Main', 'Worker']);
+  assert.match(rows.find((r) => r[0] === 'Planner')[2], /DeepSeek/);
+  assert.match(await page.textContent('#statusbar .cell.backup'), /BACKUP aktiv: Qwen4 Uncensored \(Main, Worker\)/);
+  assert.equal(await page.locator('.toast.warn').count(), 2);
+  assert.match(await page.textContent('#nowList'), /Backup springt ein: Worker arbeitet mit Qwen4/);
+  const notes = await page.evaluate(() => window.__notes);
+  assert.equal(notes.length, 2);
+  assert.equal(notes[0][0], 'Backup-Modell springt ein');
+  await page.screenshot({ path: path.join(OUT, 'models-backup.png') });
   assert.deepEqual(errors, []);
   await page.close();
 });

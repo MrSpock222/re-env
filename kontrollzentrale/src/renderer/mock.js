@@ -12,6 +12,23 @@
   const busy = scene === 'busy';
   // tool container: gui=on (running), gui=image (built, not running), default: not set up
   const guiMode = params.get('gui') || 'off';
+  // llm=backup: the second look finds ARTEX's failover at work for Main and Worker
+  const llmMode = params.get('llm') || 'normal';
+  let llmCalls = 0;
+  function llmState() {
+    llmCalls++;
+    const DS = { model: 'aimlapi/deepseek-v4.1-flash-1214-uncensored', model_label: 'DeepSeek V4.1 Flash 1214 Uncensored', profile: 'AI/ML API - DeepSeek V4.1 Flash 1214 Uncensored - high' };
+    const QW = { model: 'aimlapi/qwen4-35b-a3b-uncensored', model_label: 'Qwen4 35B A3B Uncensored', profile: 'AI/ML API - Qwen4 35B A3B Uncensored - high' };
+    const t = Math.floor(Date.now() / 1000);
+    const failed = llmMode === 'backup' && llmCalls > 1;
+    const a = (key, label, m, ago, extra = {}) => ({ key, label, ...m, status: 'ok', t: t - ago, backup: m === QW, recent: ago < 600, ...extra });
+    const agents = [a('main', 'Main', failed ? QW : DS, 20), a('planner', 'Planner', DS, 95), a('worker', 'Worker', failed ? QW : DS, 4), a('goals', 'Goals', DS, 3600), a('btw', 'Side Quests', DS, 400)];
+    const on = agents.filter((x) => x.backup && x.recent);
+    return { task: '6', pool: true, usage: true, blocked: failed, reason: failed ? 'AI/ML API nicht erreichbar (DNS, Internet weg?)' : undefined,
+      primary: { model: DS.model, label: DS.model_label, profile: DS.profile, state: failed ? 'tripped' : 'ok', cooldown: failed ? 700 : 0 },
+      backups: [{ model: QW.model, label: QW.model_label, state: 'ok' }], agents, backup_active: failed, backup_agents: on.map((x) => x.label),
+      events: llmCalls === 2 && failed ? on.map((x) => ({ kind: 'backup', agent: x.label, model: x.model_label, t: x.t, reason: 'AI/ML API nicht erreichbar (DNS, Internet weg?)', text: `Backup springt ein: ${x.label} arbeitet mit ${x.model_label} statt DeepSeek V4.1 Flash 1214 Uncensored` })) : [] };
+  }
   const gui = window.__gui = { running: guiMode === 'on', image: guiMode !== 'off', raised: [], pins: [], shown: [], active: 'gui:2' };
   const guiWindows = () => [
     { id: 'gui:1', name: 'Ghidra: Live', tool: 'ghidra' },
@@ -164,6 +181,7 @@
     bridge: async (cmd, args) => {
       await new Promise((r) => setTimeout(r, 60));
       if (cmd === 'status') return { parts: parts(scene !== 'down'), workspace: platform === 'windows' ? { kind: 'sandbox', open: scene !== 'down', network: false } : { kind: 'macos' }, runs: runs.filter((r) => r.state === 'running').map((r) => ({ run_id: r.id })) };
+      if (cmd === 'llm') return llmState();
       if (cmd === 'tasks') return tasks;
       if (cmd === 'task') return args.id === '6' ? task : { ...tasks.find((t) => t.id === args.id), items: [], pending: [] };
       if (cmd === 'hello') return { python: '/Users/rudi/re-env/venv/bin/python', models };

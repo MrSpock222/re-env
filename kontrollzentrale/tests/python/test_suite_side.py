@@ -77,6 +77,43 @@ class ReStartTest(unittest.TestCase):
             rs.ENGINE_FILE.unlink()
             rs.API_KEY_FILE.unlink(missing_ok=True)
 
+    def test_backup_model_is_shown_per_agent(self):
+        ds, qw = "aimlapi/deepseek-v4.1-flash-1214-uncensored", "aimlapi/qwen4-35b-a3b-uncensored"
+        pool = {"enabled": True, "chain": [
+            {"name": "DS", "model": ds, "active": True, "excluded": False, "state": "ok", "cooldown_secs": 0},
+            {"name": "QW", "model": qw, "active": False, "excluded": False, "state": "ok"},
+            {"name": "Opus", "model": "claude-opus-5-5", "active": False, "excluded": True}]}
+        now = 1_000_000
+        row = lambda a, m, ago: {"agent": a, "model": m, "profile": "", "status": "ok", "t": now - ago}
+        calm = rs.llm_state(pool, [row("worker", ds, 5), row("main", ds, 30), row("btw", ds, 50)], now)
+        self.assertFalse(calm["backup_active"])
+        self.assertEqual([a["label"] for a in calm["agents"]], ["Main", "Worker", "Side Quests"])
+        self.assertEqual([b["model"] for b in calm["backups"]], [qw])    # excluded profiles are no backup
+        self.assertEqual(rs.llm_events(None, calm), [])
+        # the worker and the side questions went to Qwen; Main is still on DeepSeek
+        hot = rs.llm_state(pool, [row("worker", qw, 2), row("main", ds, 3), row("btw", qw, 4)], now)
+        self.assertTrue(hot["backup_active"])
+        self.assertEqual(hot["backup_agents"], ["Worker", "Side Quests"])
+        ev = rs.llm_events(calm, hot)
+        self.assertEqual([(e["kind"], e["agent"]) for e in ev], [("backup", "Worker"), ("backup", "Side Quests")])
+        self.assertIn("Qwen4 35B A3B Uncensored statt DeepSeek V4.1 Flash 1214 Uncensored", ev[0]["text"])
+        self.assertEqual(rs.llm_events(hot, hot), [])                    # no new call, no new message
+        # a backup call from long ago keeps its mark but no longer counts as "Backup aktiv"
+        old = rs.llm_state(pool, [row("worker", ds, 1), row("btw", qw, 3600)], now)
+        self.assertFalse(old["backup_active"])
+        self.assertTrue(old["agents"][1]["backup"])
+        back = rs.llm_events(hot, old)
+        self.assertEqual([(e["kind"], e["agent"]) for e in back], [("back", "Worker")])
+        # the selected model blocked by the breaker
+        pool["chain"][0].update(state="tripped", cooldown_secs=700)
+        blocked = rs.llm_state(pool, [row("worker", ds, 900)], now)
+        self.assertTrue(blocked["backup_active"])
+        self.assertEqual([e["kind"] for e in rs.llm_events(calm, blocked)], ["blocked"])
+        self.assertEqual(rs.failover_reason_text('Post "https://api.aimlapi.com/v1/chat/completions": failed to resolve endpoint host'),
+                         "AI/ML API nicht erreichbar (DNS, Internet weg?)")
+        self.assertEqual(rs.failover_reason_text("status 503 from upstream"), "Serverfehler (503)")
+        self.assertIsNone(rs.llm_usage_last("3; drop table x"))          # only task numbers reach SQL
+
     def test_failover_stays_with_one_provider(self):
         """AI/ML API mode: the chain is the active profile, then Qwen4; no Claude profile in it.
         Back on Claude Code a Claude profile is the active one again."""

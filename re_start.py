@@ -1056,6 +1056,123 @@ def live_log(line: str) -> None:
         pass
 
 
+# --------------------------------------------------------------------------- which model works where
+# Niklas (2026-12-15) wants to see when ARTEX's failover puts the backup model to work and for
+# which agent (Main, Planner, Worker, Goals, Side Quests). ARTEX meters every LLM call in
+# llm_usage (worker, model, profile, status); the pool (/api/llm/pool) says which profile is the
+# selected one and whether it is blocked. Read only: nothing here changes ARTEX or a run.
+AGENT_LABELS = {"main": "Main", "planner": "Planner", "worker": "Worker", "goals": "Goals",
+                "btw": "Side Quests"}
+BACKUP_RECENT = 600        # a backup call in the last 10 min counts as "Backup aktiv"
+_MODEL_LABELS = {mid: label for mid, label in MODELS.values()}
+
+
+def model_label(model: str) -> str:
+    return _MODEL_LABELS.get(model or "", model or "?")
+
+
+def llm_usage_last(tid: str, hours: int = 12) -> list[dict] | None:
+    """The last LLM call of each agent of task TID, from ARTEX's database (local ARTEX only).
+    None when the database cannot be read (ARTEX elsewhere, Docker down)."""
+    if not re.fullmatch(r"\d+", str(tid or "")):
+        return None
+    sql = ("select distinct on (worker) coalesce(worker,''), coalesce(model,''), coalesce(profile_name,''), "
+           "coalesce(status,''), extract(epoch from ts)::bigint from llm_usage "
+           f"where task_id = '{tid}' and ts > now() - interval '{int(hours)} hours' "
+           "order by worker, ts desc;")
+    try:
+        r = run(["docker", "compose", "-f", "docker-compose.yml", "exec", "-T", "postgres", "sh", "-c",
+                 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -F "|" -f -'],
+                cwd=ARTEX_DIR, timeout=20, input=sql)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    rows = []
+    for line in r.stdout.splitlines():
+        f = line.split("|")
+        if len(f) == 5 and f[4].isdigit():
+            rows.append({"agent": f[0], "model": f[1], "profile": f[2], "status": f[3], "t": int(f[4])})
+    return rows
+
+
+def last_failover_reason(minutes: int = 30) -> str:
+    """Why ARTEX switched last (its "[llmpool] LLM failover ... reason=" log line), shortened."""
+    try:
+        r = run(["docker", "compose", "-f", "docker-compose.yml", "logs", "--since", f"{minutes}m", "artex"],
+                cwd=ARTEX_DIR, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    lines = [ln for ln in (r.stdout or "").splitlines() if "LLM failover from_profile" in ln]
+    m = re.search(r'reason="(.*)"\s*$', lines[-1]) if lines else None
+    return failover_reason_text(m.group(1)) if m else ""
+
+
+def failover_reason_text(reason: str) -> str:
+    low = reason.lower()
+    for key, text in (("resolve", "AI/ML API nicht erreichbar (DNS, Internet weg?)"),
+                      ("timeout", "keine Antwort (Zeitüberschreitung)"), ("deadline", "keine Antwort (Zeitüberschreitung)"),
+                      ("429", "Rate-Limit (429)"), ("401", "Schlüssel abgelehnt (401)"), ("402", "Guthaben leer (402)"),
+                      ("403", "nicht erlaubt (403)"), ("connection refused", "Verbindung abgelehnt"),
+                      ("eof", "Verbindung abgebrochen")):
+        if key in low:
+            return text
+    m = re.search(r"\b(5\d\d)\b", reason)
+    return f"Serverfehler ({m.group(1)})" if m else reason.replace('\\"', '"')[:120]
+
+
+def llm_state(pool: dict | None, rows: list[dict] | None, now: float | None = None) -> dict:
+    """Which model each agent of the task used last, and whether the backup is at work."""
+    now = now or time.time()
+    chain = [m for m in (pool or {}).get("chain") or [] if not m.get("excluded")]
+    sel = next((m for m in chain if m.get("active")), chain[0] if chain else None)
+    primary = sel.get("model") if sel else ""
+    out = {"primary": {"model": primary, "label": model_label(primary), "profile": sel.get("name") if sel else "",
+                       "state": sel.get("state", "ok") if sel else "",
+                       "cooldown": int(sel.get("cooldown_secs") or 0) if sel else 0},
+           "backups": [{"model": m.get("model"), "label": model_label(m.get("model")), "state": m.get("state", "ok")}
+                       for m in chain if m is not sel],
+           "pool": bool((pool or {}).get("enabled")), "agents": [], "usage": rows is not None}
+    order = list(AGENT_LABELS)
+    for r in sorted(rows or [], key=lambda r: (order.index(r["agent"]) if r["agent"] in order else 99, r["agent"])):
+        backup = bool(primary) and r["model"] != primary
+        out["agents"].append({"key": r["agent"], "label": AGENT_LABELS.get(r["agent"], r["agent"] or "?"),
+                              "model": r["model"], "model_label": model_label(r["model"]), "profile": r["profile"],
+                              "status": r["status"], "t": r["t"], "backup": backup,
+                              "recent": now - r["t"] < BACKUP_RECENT})
+    on_backup = [a for a in out["agents"] if a["backup"] and a["recent"]]
+    out["blocked"] = out["primary"]["state"] not in ("", "ok")
+    out["backup_active"] = bool(on_backup) or out["blocked"]
+    out["backup_agents"] = [a["label"] for a in on_backup]
+    return out
+
+
+def llm_events(prev: dict | None, cur: dict) -> list[dict]:
+    """What changed since the last look: an agent switched to the backup or back, the selected
+    model got blocked or free again. The first look reports agents already on the backup."""
+    ev = []
+    before = {a["key"]: a for a in (prev or {}).get("agents", [])}
+    p = cur["primary"]["label"]
+    for a in cur["agents"]:
+        b = before.get(a["key"])
+        if b and b["t"] == a["t"]:
+            continue
+        if a["backup"] and a["recent"] and (b is None or not b["backup"]):
+            ev.append({"kind": "backup", "agent": a["label"], "model": a["model_label"], "t": a["t"],
+                       "text": f"Backup springt ein: {a['label']} arbeitet mit {a['model_label']} statt {p}"})
+        elif b and b["backup"] and not a["backup"]:
+            ev.append({"kind": "back", "agent": a["label"], "model": a["model_label"], "t": a["t"],
+                       "text": f"{a['label']} arbeitet wieder mit {a['model_label']}"})
+    was_blocked = bool((prev or {}).get("blocked"))
+    if cur["blocked"] and not was_blocked:
+        mins = max(1, round(cur["primary"]["cooldown"] / 60))
+        ev.append({"kind": "blocked", "model": p, "t": int(time.time()),
+                   "text": f"{p} ist gesperrt (noch etwa {mins} min), ARTEX nimmt das Backup"})
+    elif was_blocked and not cur["blocked"] and prev:
+        ev.append({"kind": "free", "model": p, "t": int(time.time()), "text": f"{p} ist wieder frei"})
+    return ev
+
+
 def run_label(r: dict) -> str:
     return f"Task {r['id']} ({'gleiche Datei' if r['same'] else 'andere Version: ' + r['file']}, {r['status']})"
 
@@ -1293,10 +1410,25 @@ def open_console(tid: str = "") -> None:
     say(f"ARTEX console {'opened' if ok else 'could not be opened, open it yourself'}: {url}")
 
 
+def watch_models(c, tid: str, prev: dict | None) -> dict | None:
+    """Says when the backup model takes over for an agent of task TID, and when it gives back."""
+    try:
+        cur = llm_state(api(c, "GET", "/api/llm/pool"), llm_usage_last(tid))
+    except Exception:  # noqa: BLE001
+        return prev
+    for e in llm_events(prev, cur):
+        why = last_failover_reason() if e["kind"] in ("backup", "blocked") else ""
+        line = e["text"] + (f" (Grund: {why})" if why else "")
+        say(line)
+        live_log(f"[Modell] {line}")
+    return cur
+
+
 def watch(tid: str) -> None:
     c = client()
     say(f"watching task {tid}: {ARTEX_URL} (Ctrl+C stops watching, not the task)")
     last, seen, down, decided = None, set(), set(), set()
+    llm_prev = None
     while True:
         for name, up, fix in WATCHED:
             try:
@@ -1323,6 +1455,7 @@ def watch(tid: str) -> None:
                 say(f"task {tid}: {t.get('status')}, goals {t.get('goals_met')}/{t.get('goals_total')}, findings {f}")
                 last = state
             approvals(c, tid, decided)
+            llm_prev = watch_models(c, tid, llm_prev)
             items = (api(c, "GET", f"/api/exploration/findings?task_id={tid}&page=1&limit=200") or {})
             for it in items.get("items", []) if isinstance(items, dict) else []:
                 if it.get("id") not in seen:

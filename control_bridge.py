@@ -325,10 +325,33 @@ def cmd_gui_pin(a: dict) -> str:
     return _gui().pin(str(a.get("tool") or ""))
 
 
+_llm_prev: dict[str, dict] = {}
+
+
+def cmd_llm(a: dict) -> dict:
+    """Which model each agent of the task used last and whether the backup is at work (Niklas'
+    wish 2026-12-15). Switches since the last call come back as events and go to the RE-Protokoll."""
+    tid = str(a.get("task") or "")
+    cur = rs.llm_state(api("GET", "/api/llm/pool"), rs.llm_usage_last(tid) if tid else None)
+    cur["task"] = tid
+    events = rs.llm_events(_llm_prev.get(tid), cur) if tid else []
+    if tid:
+        _llm_prev[tid] = cur
+    why = rs.last_failover_reason() if any(e["kind"] in ("backup", "blocked") for e in events) else ""
+    for e in events:
+        if why and e["kind"] in ("backup", "blocked"):
+            e["reason"] = why
+        rs.live_log(f"[Modell] Task {tid}: {e['text']}" + (f" (Grund: {e['reason']})" if e.get("reason") else ""))
+    if cur["backup_active"] and why:
+        cur["reason"] = why
+    cur["events"] = events
+    return cur
+
+
 COMMANDS = {
     "hello": cmd_hello, "status": cmd_status, "preflight": cmd_preflight, "tasks": cmd_tasks,
     "task": cmd_task, "history": cmd_history, "inspect": cmd_inspect, "complete": cmd_complete,
-    "show": cmd_show, "profiles": cmd_profiles,
+    "show": cmd_show, "profiles": cmd_profiles, "llm": cmd_llm,
     "gui_status": cmd_gui_status, "gui_start": cmd_gui_start, "gui_stop": cmd_gui_stop,
     "gui_windows": cmd_gui_windows, "gui_raise": cmd_gui_raise, "gui_pin": cmd_gui_pin,
 }
