@@ -103,7 +103,8 @@ once more after it.
   after that the container starts with the app. There are two images, one per CPU of the
   Docker engine: amd64 for PCs and arm64 for Apple Silicon, where it runs natively instead
   of under x86_64 emulation (on ARM the image builds Ghidra's native decompiler from the
-  sources in the release zip). CI builds each on a GitHub runner of that CPU and uploads it
+  sources in the release zip). CI builds each on a GitHub runner of that CPU (with
+  self-hosted runners only amd64; a Mac then builds its arm64 image itself) and uploads it
   after every merge to `ghcr.io/mrspock222/re-env-gui:<hash of gui-container/>` (amd64) and
   `:<hash>-arm64` (private); `RE_GUI_ARCH=amd64|arm64` overrides the choice. The
   download uses the GitHub CLI's login and needs the package scope once:

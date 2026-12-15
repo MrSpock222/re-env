@@ -118,15 +118,15 @@ jobs:
   # ghcr.io (private), and Mac and PC download it (re_gui.py pull) instead of building.
   # With KZ_RUNNERS=self-hosted only runners with the label kz-image build it (layer cache).
   # Two images: amd64 (PCs) and arm64 (Apple Silicon, runs natively there instead of under
-  # emulation), each built on a runner of its CPU; re_gui.py picks the one of its Docker engine.
+  # emulation), each built on a GitHub runner of its CPU; re_gui.py picks the one of its Docker
+  # engine. With KZ_RUNNERS=self-hosted only amd64 (the own server is x86_64); a Mac then
+  # builds its arm64 image itself (a few minutes, natively).
   gui-container:
     name: Tool container ${{ matrix.arch }} (Docker, Ghidra Live, ImHex, DIE)
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { arch: amd64, runner: ubuntu-latest }
-          - { arch: arm64, runner: ubuntu-24.04-arm }
+        include: ${{ fromJSON(vars.KZ_RUNNERS == 'self-hosted' && '[{"arch":"amd64","runner":"self-hosted"}]' || '[{"arch":"amd64","runner":"ubuntu-latest"},{"arch":"arm64","runner":"ubuntu-24.04-arm"}]') }}
     runs-on: ${{ vars.KZ_RUNNERS != 'self-hosted' && matrix.runner || fromJSON('["self-hosted","Linux","kz-image"]') }}
     timeout-minutes: 60
     permissions: { contents: read, packages: write }
