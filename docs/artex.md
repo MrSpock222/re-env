@@ -160,6 +160,15 @@ On Docker Desktop the original desktop overlay breaks sandbox Bash (`chdir to cw
 runner mounts the host `./data/tasks` into the workers. artex-claude mounts the host folder
 into ARTEX as well.
 
+Files and results: a file uploaded in the console's "new task" form is staged in ARTEX until
+the task exists; artex-claude then moves it into the task folder (`tasks/<id>/main/uploads/`)
+and writes the new path into the description, so the sandbox worker finds it under
+`/workspace/main/uploads/` (upstream left it in `/app/data/drafts/...`, which the worker
+cannot see). Everything the agents write lands in the same task folder, which is on the host
+at `~/re-env/artex/data/tasks/<id>/` (Windows `%USERPROFILE%\re-env\artex\data\tasks\<id>`;
+"Ordner" in the Kontrollzentrale opens it). No `docker cp` is needed in either direction.
+RE Start and the Kontrollzentrale copy the target into the task folder themselves.
+
 ### Claude Code drives ARTEX (MCP server `artex`)
 
 The ARTEX script also registers `artex_mcp.py` as the Claude Code MCP server `artex`. After
