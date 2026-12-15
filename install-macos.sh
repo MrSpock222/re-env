@@ -15,6 +15,7 @@
 #   "Ghidra Live (Claude).command"   Ghidra window that Claude drives over MCP (live mode)
 #   "Claude RE-Protokoll.command"    live log of every re-tools call
 #   "ARTEX per API.command"          ARTEX with its own agents on the Anthropic API (API key)
+#   "ARTEX per DeepSeek.command"     the same, with DeepSeek V4.1 Flash through AI/ML API
 #   "ARTEX per Claude Code.command"  ARTEX back on Claude Code (artex-claude launcher)
 # Usage: bash install-macos.sh [--no-gui] [--force] [--update]
 #   --update brings an existing install to the latest releases (update-macos.sh calls it):
@@ -367,6 +368,16 @@ printf '\033]0;ARTEX per API\007'
 bash "$HERE/artex.sh" --api --no-update && open http://localhost:8787
 echo; read -r -p "Enter schließt das Fenster " _
 EOF
+cat > "$HOME/Desktop/ARTEX per DeepSeek.command" <<EOF
+#!/bin/bash
+printf '\033]0;ARTEX per DeepSeek\007'
+# Starts ARTEX "normally" with DeepSeek V4.1 Flash through AI/ML API: asks for the AI/ML API
+# key the first time (stored in $ROOT/artex-claude/aimlapi-api-key), creates the "AI/ML API"
+# profiles. The Claude Code launcher stops. Back: "ARTEX per Claude Code".
+# New key: bash "$HERE/artex.sh" --aimlapi --new-api-key
+bash "$HERE/artex.sh" --aimlapi --no-update && open http://localhost:8787
+echo; read -r -p "Enter schließt das Fenster " _
+EOF
 cat > "$HOME/Desktop/ARTEX per Claude Code.command" <<EOF
 #!/bin/bash
 printf '\033]0;ARTEX per Claude Code\007'
@@ -375,7 +386,8 @@ bash "$HERE/artex.sh" --engine claude --no-update && open http://localhost:8787
 echo; read -r -p "Enter schließt das Fenster " _
 EOF
 chmod +x "$HOME/Desktop/Ghidra Live (Claude).command" "$HOME/Desktop/Claude RE-Protokoll.command" "$HOME/Desktop/RE Start (Claude).command" \
-  "$HOME/Desktop/ARTEX per API.command" "$HOME/Desktop/ARTEX per Claude Code.command"
+  "$HOME/Desktop/ARTEX per API.command" "$HOME/Desktop/ARTEX per DeepSeek.command" \
+  "$HOME/Desktop/ARTEX per Claude Code.command"
 
 # --- Claude Code hooks: bring the window Claude works in to the front ---------------------
 # PreToolUse hooks in ~/.claude/settings.json (user scope). Entries of an earlier run are

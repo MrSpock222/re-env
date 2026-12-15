@@ -13,6 +13,7 @@
     "Ghidra Live (Claude).cmd"   Ghidra window that Claude drives over MCP (live mode)
     "Claude RE-Protokoll.cmd"    live log of every re-tools call
     "ARTEX per API.cmd"          ARTEX with its own agents on the Anthropic API (API key)
+    "ARTEX per DeepSeek.cmd"     the same, with DeepSeek V4.1 Flash through AI/ML API
     "ARTEX per Claude Code.cmd"  ARTEX back on Claude Code (artex-claude launcher)
 
   -Update brings an existing install to the latest releases (update-windows.ps1 calls it):
@@ -394,6 +395,18 @@ rem Starts ARTEX "normally": its own agents call the Anthropic API with your API
 rem the first time, stored in $Root\artex-claude\anthropic-api-key). The Claude Code launcher
 rem stops. Back: "ARTEX per Claude Code". New key: artex.ps1 -Api -NewApiKey
 powershell -NoProfile -ExecutionPolicy Bypass -File "$Here\artex.ps1" -Root "$Root" -Api -NoUpdate
+if not errorlevel 1 start "" http://localhost:8787
+pause
+"@
+Write-Utf8 "$Desktop\ARTEX per DeepSeek.cmd" @"
+@echo off
+chcp 65001 >nul
+title ARTEX per DeepSeek
+rem Starts ARTEX "normally" with DeepSeek V4.1 Flash through AI/ML API: asks for the AI/ML API
+rem key the first time (stored in $Root\artex-claude\aimlapi-api-key), creates the "AI/ML API"
+rem profiles. The Claude Code launcher stops. Back: "ARTEX per Claude Code".
+rem New key: artex.ps1 -AimlApi -NewApiKey
+powershell -NoProfile -ExecutionPolicy Bypass -File "$Here\artex.ps1" -Root "$Root" -AimlApi -NoUpdate
 if not errorlevel 1 start "" http://localhost:8787
 pause
 "@
