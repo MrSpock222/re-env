@@ -95,6 +95,7 @@ turns, which DeepSeek's thinking mode needs.
 
 | | macOS | Windows |
 |---|---|---|
+| Desktop icon | **ARTEX per DeepSeek** | **ARTEX per DeepSeek** |
 | Set up / start | `bash artex.sh --aimlapi --no-update` | `artex.ps1 -AimlApi -NoUpdate` |
 | Other AI/ML API key | `bash artex.sh --aimlapi --new-api-key` | `artex.ps1 -AimlApi -NewApiKey` |
 
