@@ -71,7 +71,12 @@ analysis in ARTEX (artex-claude) and stays in the middle while it runs.
                                            1214 - <effort>" profiles (OpenAI-compatible,
                                            https://api.aimlapi.com/v1, only for the models
                                            the key may use); with --provider that provider's
-                                           main profile becomes the active one
+                                           main profile becomes the active one, and ARTEX's
+                                           failover is set to that provider only: the selected
+                                           model is retried, then the provider's backup model
+                                           (AI/ML API: Qwen4); no other provider's profile
+  python re_start.py --claude-setup        Claude Code engine (artex.sh / artex.ps1 run it):
+                                           a Claude profile is the active one again
 
 What it makes sure of, in this order (Windows and macOS):
   1. Docker is running (starts Docker Desktop if needed)
@@ -163,7 +168,10 @@ PROVIDERS = {
     "aimlapi": {"label": "AI/ML API", "main": "deepseek", "key_file": ROOT / "artex-claude" / "aimlapi-api-key",
                 "format": "openai", "base_url": "https://api.aimlapi.com/v1", "flag_sh": "--aimlapi",
                 "flag_ps": "-AimlApi", "new_sh": "--aimlapi --new-api-key", "new_ps": "-AimlApi -NewApiKey",
-                "where": "https://aimlapi.com/app/keys"},
+                "where": "https://aimlapi.com/app/keys",
+                # backup model when the selected one keeps failing (Niklas' choice 2026-12-15:
+                # Qwen for now): the first of these the key may use
+                "backup": ("qwen4-max", "qwen4", "qwen4-uncensored")},
 }
 MODEL_PROVIDER = {m: "aimlapi" for m in ("deepseek", "deepseek-uncensored", "qwen4-max", "qwen4", "qwen4-uncensored")}
 # The AI/ML API models this key may use (re_start.py --api-setup --provider aimlapi finds out)
@@ -563,7 +571,9 @@ def profile_body(model: str, effort: str, key: str = "") -> dict:
     prov = PROVIDERS[provider_of(model)]
     body = {"name": profile_name(model, effort), "format": prov["format"],
             "model": MODELS[model][0] if model in MODELS else model,
-            "reasoning_effort": model_effort(model, effort), "streaming": True}
+            "reasoning_effort": model_effort(model, effort), "streaming": True,
+            # never a failover target by itself: set_failover picks the chain (one provider only)
+            "pool_exclude": True}
     if prov["base_url"]:
         body["base_url"] = prov["base_url"]
     body.update(MODEL_EXTRA.get(model, {}))
@@ -804,6 +814,10 @@ def api_setup(new_key: bool = False, provider: str = "anthropic", activate: bool
         say(f"active ARTEX profile: {active['name']} (per task: choose the model in RE Start / the "
             "Kontrollzentrale, or the task's LLM settings in the console)")
     say(f"{label} profiles: {made} new, {len(seen) - made} updated with the key")
+    profiles = (api(c, "GET", "/api/llm/profiles") or {}).get("profiles") or []
+    active = next((p for p in profiles if p.get("is_default")), None)
+    if active and str(active.get("name", "")).startswith(label + " - "):
+        say("failover: " + set_failover(c, provider, profiles, active, allowed))
     # one small request from ARTEX to the provider with this provider's main profile
     st, text = c.request("POST", "/api/llm/test", {"profile_id": int(main["id"])})
     try:
@@ -818,6 +832,59 @@ def api_setup(new_key: bool = False, provider: str = "anthropic", activate: bool
             say(f"the key is wrong or revoked: bash artex.sh {prov['new_sh']} / artex.ps1 {prov['new_ps']}")
         return 1
     return 0
+
+
+BACKUP_PRIORITY = 100
+
+
+def set_failover(c, provider: str, profiles: list, active: dict, allowed: list | None) -> str:
+    """ARTEX's failover chain for API mode with this provider, and nothing of another provider in
+    it: every profile is excluded from the chain except the active one and the provider's backup
+    model (PROVIDERS[...]["backup"], "high" effort). ARTEX first retries the selected profile
+    itself (its built-in retries: 3 connection attempts on timeouts/429/5xx, 2 on a broken or
+    empty stream) and only then goes to the backup; with bind_fallback that also holds for a
+    task with its own profile. No backup model: failover off. Returns what it did."""
+    backup = None
+    for m in PROVIDERS[provider].get("backup", ()):
+        if allowed is not None and m not in allowed:
+            continue
+        name = profile_name(m, "high")
+        cand = next((p for p in profiles if p.get("name") == name), None)
+        if cand and str(MODELS[m][0]) != str(active.get("model")):
+            backup = cand
+            break
+    keep = {str(active["id"])} | ({str(backup["id"])} if backup else set())
+    for p in profiles:
+        exclude = str(p["id"]) not in keep
+        prio = BACKUP_PRIORITY if backup and p["id"] == backup["id"] else (
+            0 if int(p.get("priority") or 0) == BACKUP_PRIORITY else int(p.get("priority") or 0))
+        if bool(p.get("pool_exclude")) == exclude and int(p.get("priority") or 0) == prio:
+            continue
+        body = {k: v for k, v in p.items() if k not in ("is_default", "api_key_hint")}  # keeps its key
+        body.update(id=int(p["id"]), pool_exclude=exclude, priority=prio)
+        api(c, "POST", "/api/llm/profiles", body)
+    on = backup is not None
+    api(c, "PUT", "/api/settings", {"llm_pool_enabled": on, "llm_pool_bind_fallback": on})
+    label = PROVIDERS[provider]["label"]
+    if not on:
+        return f"off (no backup model for {label}); no other provider's profile is used"
+    return (f"the selected model is retried first, then {backup['name']}; "
+            f"only {label} profiles are in the chain")
+
+
+def claude_setup(c) -> str:
+    """Claude Code engine: the active ARTEX profile must name a Claude model, because the
+    launcher runs a task without its own profile with the active profile's model. After
+    "ARTEX per DeepSeek" a DeepSeek/Qwen profile is active; "Claude Code - Opus 5.5 - high"
+    takes its place, and ARTEX's failover (unused by this engine) is switched off."""
+    profiles = (api(c, "GET", "/api/llm/profiles") or {}).get("profiles") or []
+    active = next((p for p in profiles if p.get("is_default")), None)
+    if active and str(active.get("model", "")).startswith("claude"):
+        return f"active profile {active['name']}"
+    pid = ensure_profile(c, "opus", "high", profiles)
+    api(c, "POST", "/api/llm/profiles/active", {"id": int(pid)})
+    api(c, "PUT", "/api/settings", {"llm_pool_enabled": False, "llm_pool_bind_fallback": False})
+    return f"active profile set to {profile_name('opus', 'high')}" + (f" (was {active['name']})" if active else "")
 
 
 def ensure_standard_profiles(c) -> str:
@@ -1281,6 +1348,8 @@ def main() -> int:
     ap.add_argument("--api-setup", action="store_true",
                     help="API mode: store the Anthropic API key and set up the Anthropic API profiles")
     ap.add_argument("--new-api-key", action="store_true", help="with --api-setup: ask for the key again")
+    ap.add_argument("--claude-setup", action="store_true",
+                    help="Claude Code engine: make a Claude profile the active one again (artex.sh / artex.ps1 run it)")
     ap.add_argument("--provider", choices=["auto", *PROVIDERS], default="auto",
                     help="with --api-setup: anthropic, aimlapi (AI/ML API, DeepSeek V4.1 Flash) or auto "
                          "(default: every provider whose key is stored, Anthropic when none is; "
@@ -1309,6 +1378,15 @@ def main() -> int:
             return 1
         say(f"task {a.complete} is done now; its findings, facts, files and report stay")
         return 0
+    if a.claude_setup:
+        if engine() != "claude":
+            return 0
+        try:
+            say(f"Claude Code engine: {claude_setup(client())}")
+            return 0
+        except Exception as e:  # noqa: BLE001
+            say(f"Claude Code profile not set: {e}")
+            return 1
     if a.api_setup:
         try:
             if a.provider != "auto":
@@ -1327,6 +1405,8 @@ def main() -> int:
         return 1
     try:
         say(f"ARTEX model/effort profiles: {ensure_standard_profiles(client())}")
+        if engine() == "claude":
+            say(f"Claude Code engine: {claude_setup(client())}")
     except Exception as e:  # noqa: BLE001
         say(f"ARTEX model/effort profiles: {e}")
     if a.profiles:

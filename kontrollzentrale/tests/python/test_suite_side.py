@@ -77,6 +77,67 @@ class ReStartTest(unittest.TestCase):
             rs.ENGINE_FILE.unlink()
             rs.API_KEY_FILE.unlink(missing_ok=True)
 
+    def test_failover_stays_with_one_provider(self):
+        """AI/ML API mode: the chain is the active profile, then Qwen4; no Claude profile in it.
+        Back on Claude Code a Claude profile is the active one again."""
+        class Artex(FakeClient):
+            def __init__(self, profiles):
+                super().__init__()
+                self.profiles, self.settings = profiles, {}
+
+            def request(self, method, path, body=None):
+                self.calls.append((method, path, body))
+                if path == "/api/llm/profiles" and method == "GET":
+                    return 200, json.dumps({"profiles": self.profiles})
+                if path == "/api/llm/profiles" and method == "POST":
+                    for p in self.profiles:
+                        if p["id"] == body.get("id"):
+                            p.update(body)
+                            return 200, json.dumps({"id": p["id"]})
+                    self.profiles.append(dict(body, id=len(self.profiles) + 1))
+                    return 200, json.dumps({"id": len(self.profiles)})
+                if path == "/api/llm/profiles/active":
+                    for p in self.profiles:
+                        p["is_default"] = p["id"] == body["id"]
+                if path == "/api/settings":
+                    self.settings.update(body)
+                return 200, "{}"
+
+        rs.ENGINE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        rs.ENGINE_FILE.write_text("api\n", encoding="utf-8")
+        try:
+            names = ["Claude Code - Opus 5.5 - high", "Anthropic API - Opus 5.5 - high",
+                     rs.profile_name("deepseek-uncensored", "high"), rs.profile_name("deepseek-uncensored", "max"),
+                     rs.profile_name("qwen4-uncensored", "high")]
+            models = ["claude-opus-5-5", "claude-opus-5-5", rs.MODELS["deepseek-uncensored"][0],
+                      rs.MODELS["deepseek-uncensored"][0], rs.MODELS["qwen4-uncensored"][0]]
+            profiles = [{"id": i + 1, "name": n, "model": m, "priority": 0, "pool_exclude": False,
+                         "is_default": i == 2, "api_key_hint": "x"} for i, (n, m) in enumerate(zip(names, models))]
+            c = Artex(profiles)
+            allowed = ["deepseek-uncensored", "qwen4-uncensored"]
+            msg = rs.set_failover(c, "aimlapi", profiles, profiles[2], allowed)
+            self.assertIn("Qwen4 35B A3B Uncensored - high", msg)
+            self.assertEqual([p["name"] for p in c.profiles if not p["pool_exclude"]], [names[2], names[4]])
+            self.assertEqual(c.profiles[4]["priority"], rs.BACKUP_PRIORITY)
+            self.assertEqual(c.settings, {"llm_pool_enabled": True, "llm_pool_bind_fallback": True})
+            self.assertTrue(all("api_key_hint" not in b and "is_default" not in b
+                                for m, path, b in c.calls if m == "POST" and path == "/api/llm/profiles"))
+            # Qwen itself selected: no second Qwen as its backup; a key without a backup model: off
+            msg = rs.set_failover(c, "aimlapi", c.profiles, c.profiles[4], allowed)
+            self.assertTrue(msg.startswith("off"))
+            self.assertEqual([p["name"] for p in c.profiles if not p["pool_exclude"]], [names[4]])
+            self.assertFalse(c.settings["llm_pool_enabled"])
+            self.assertTrue(rs.profile_body("opus", "high")["pool_exclude"])    # new profiles stay out
+            # back on Claude Code: a DeepSeek profile must not stay the active one
+            rs.ENGINE_FILE.write_text("claude\n", encoding="utf-8")
+            for p in c.profiles:
+                p["is_default"] = p["id"] == 3
+            self.assertIn("Claude Code - Opus 5.5 - high", rs.claude_setup(c))
+            self.assertEqual([p["name"] for p in c.profiles if p["is_default"]], [names[0]])
+            self.assertTrue(rs.claude_setup(c).startswith("active profile Claude Code"))
+        finally:
+            rs.ENGINE_FILE.unlink()
+
     def test_clean_api_key(self):
         """Pasted keys lose bracketed-paste markers, line breaks, spaces and quotes."""
         self.assertEqual(rs.clean_api_key("\x1b[200~sk-abc_123\x1b[201~\n"), "sk-abc_123")
