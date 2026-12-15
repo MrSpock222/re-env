@@ -111,6 +111,20 @@ class ReStartTest(unittest.TestCase):
             self.assertEqual(rs.profile_body("deepseek-uncensored", "high")["model"],
                              "aimlapi/deepseek-v4.1-flash-1214-uncensored")
             rs.AIMLAPI_MODELS_FILE.unlink()
+            # the probe: refusals (403) drop a model, a slow answer keeps it, a 401 stops it
+            answers = {"deepseek/deepseek-v4.1-flash-1214": "invalid: HTTP 403: not allowed",
+                       "aimlapi/deepseek-v4.1-flash-1214-uncensored": "ok",
+                       "aimlapi/qwen4-35b-a3b-uncensored": "timeout (no answer within 20 s)"}
+            real = rs.check_api_key
+            rs.check_api_key = lambda key, prov="", model="", timeout=30: answers.get(model, "invalid: HTTP 403: no")
+            try:
+                self.assertEqual(rs.probe_aimlapi("k"), (["deepseek-uncensored", "qwen4-uncensored"], ""))
+                rs.check_api_key = lambda *a, **k: "invalid: HTTP 401: bad key"
+                self.assertEqual(rs.probe_aimlapi("k"), ([], "invalid: HTTP 401: bad key"))
+                rs.check_api_key = lambda *a, **k: "not reachable (x)"
+                self.assertEqual(rs.probe_aimlapi("k"), ([], "not reachable (x)"))
+            finally:
+                rs.check_api_key = real
             c = FakeClient()
             c.request = lambda m, path, body=None: (c.calls.append((m, path, body)), (200, '{"id": 9}'))[1]
             self.assertEqual(rs.ensure_profile(c, "deepseek", "high", profiles=[]), "9")

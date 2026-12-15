@@ -105,21 +105,24 @@ turns, which DeepSeek's thinking mode needs.
 - it creates the profiles "AI/ML API - DeepSeek V4.1 Flash 1214 - medium / high / max" (1M
   context, AI/ML API's list prices of 2026-12-15 so ARTEX's budget counts: $0.3174 input,
   $1.2696 output, $0.006348 cached input per 1M tokens) and lets ARTEX send one test request.
-  "... - high" becomes the active profile only when no API profile is active yet; otherwise
-  pick DeepSeek per task
+  The first allowed model's "... - high" profile becomes the active profile (the one tasks
+  without their own profile use)
 - per task: RE Start `--model deepseek` (or "deepseek" in its model question) and the
   Kontrollzentrale's model buttons offer DeepSeek once the key is stored; in the console, the
   task's LLM settings. Effort `xhigh` becomes `max` (DeepSeek has no xhigh)
-- Anthropic and AI/ML API can both be set up; "ARTEX per API" (`--api` / `-Api`) then
-  refreshes the profiles of every provider whose key is stored. With only the AI/ML API key,
-  RE Start offers only DeepSeek and uses it as the default model
+- Anthropic and AI/ML API can both be set up: "ARTEX per API" (`--api` / `-Api`) makes the
+  Anthropic profile active, "ARTEX per DeepSeek" the AI/ML API one; the nightly update
+  refreshes the profiles of every provider whose key is stored and leaves the active one.
+  With only the AI/ML API key, RE Start offers only its models and uses the first as default
 - DeepSeek runs only in API mode, never under the Claude Code launcher
 - more AI/ML API models: DeepSeek V4.1 Flash 1214 Uncensored
   (`aimlapi/deepseek-v4.1-flash-1214-uncensored`, `--model deepseek-uncensored`), Qwen4 Max
   (`alibaba/qwen4-max`, `qwen4-max`), Qwen4 35B A3B (`alibaba/qwen4-35b-a3b`, `qwen4`) and
   Qwen4 35B A3B Uncensored (`aimlapi/qwen4-35b-a3b-uncensored`, `qwen4-uncensored`). An AI/ML
   API key can be limited to some models (aimlapi.com/app/keys, the key's models): the setup
-  tries each with a one-token request, stores the allowed ones in
+  tries all of them at once with a tiny request (20 s limit; a refusal comes back at once, so a
+  model that is only slow counts as allowed, e.g. Qwen4 35B A3B Uncensored needs about 50 s
+  for a first answer), stores the allowed ones in
   `~/re-env/artex-claude/aimlapi-models.json`, creates profiles only for them and makes the
   first allowed one the main profile. RE Start and the Kontrollzentrale offer only those.
   After changing the key's models run "ARTEX per DeepSeek" with a new key

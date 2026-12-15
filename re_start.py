@@ -69,8 +69,9 @@ analysis in ARTEX (artex-claude) and stays in the middle while it runs.
                                            artex.ps1 -AimlApi): key in ~/re-env/artex-claude/
                                            aimlapi-api-key, "AI/ML API - DeepSeek V4.1 Flash
                                            1214 - <effort>" profiles (OpenAI-compatible,
-                                           https://api.aimlapi.com/v1); active only when no
-                                           API profile is active yet
+                                           https://api.aimlapi.com/v1, only for the models
+                                           the key may use); with --provider that provider's
+                                           main profile becomes the active one
 
 What it makes sure of, in this order (Windows and macOS):
   1. Docker is running (starts Docker Desktop if needed)
@@ -627,45 +628,65 @@ def api_error(e: urllib.error.HTTPError) -> str:
     return str(msg or body)[:300]
 
 
-def probe_aimlapi(key: str) -> tuple[list, str]:
-    """Which AI/ML API models of MODELS this key may use: one one-token chat completion per model
-    (a fraction of a cent each; a model the key may not use answers 403 and costs nothing).
+PROBE_TIMEOUT = 20  # s per model; AI/ML API refuses a model the key may not use in under a second
+
+
+def probe_aimlapi(key: str, log=None) -> tuple[list, str]:
+    """Which AI/ML API models of MODELS this key may use: a tiny chat completion per model, all at
+    once (a fraction of a cent each; a model the key may not use answers 403 at once and costs
+    nothing). A model that does not answer within PROBE_TIMEOUT got past the key check (refusals
+    come back at once) and counts as allowed, but slow (Qwen4 35B Uncensored takes ~50 s).
     Returns (allowed choices, "") or ([], the problem: 'invalid: ...' / 'not reachable ...')."""
-    allowed, refused = [], ""
-    for m in MODELS:
-        if provider_of(m) != "aimlapi":
-            continue
-        res = check_api_key(key, "aimlapi", MODELS[m][0])
-        if res == "ok" or not (res.startswith("invalid") or res.startswith("not reachable")):
-            allowed.append(m)       # other answers (400 ...) mean the key got through
-        elif res.startswith("not reachable") or "HTTP 401" in res:
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+    log = log or (lambda _m: None)
+    models = [m for m in MODELS if provider_of(m) == "aimlapi"]
+    with ThreadPoolExecutor(len(models)) as ex:
+        results = list(ex.map(lambda m: check_api_key(key, "aimlapi", MODELS[m][0], PROBE_TIMEOUT), models))
+    allowed, refused, down = [], "", ""
+    for m, res in zip(models, results):
+        if "HTTP 401" in res:
             return [], res
-        else:
+        if res.startswith("timeout"):
+            allowed.append(m)
+            log(f"  {MODELS[m][1]}: allowed (slow: no answer within {PROBE_TIMEOUT} s)")
+        elif res.startswith("not reachable"):
+            down = res
+            log(f"  {MODELS[m][1]}: {res}")
+        elif res.startswith("invalid"):
             refused = res
-    return allowed, ("" if allowed else (refused or "invalid: no model allowed"))
+            log(f"  {MODELS[m][1]}: not allowed for this key")
+        else:                       # ok, or another answer (400 ...): the key got through
+            allowed.append(m)
+            log(f"  {MODELS[m][1]}: allowed")
+    return allowed, ("" if allowed else (down or refused or "invalid: no model allowed"))
 
 
-def check_api_key(key: str, provider: str = "anthropic", model: str = "") -> str:
+def check_api_key(key: str, provider: str = "anthropic", model: str = "", timeout: float = 30) -> str:
     """'ok', 'invalid: <provider's message>' or another problem. Anthropic: a model list call.
     AI/ML API: a one-token chat completion with model (default DeepSeek Flash; a fraction of a
     cent), as its model list needs no key."""
     if provider == "aimlapi":
-        data = json.dumps({"model": model or MODELS["deepseek"][0], "max_tokens": 1,
-                           "messages": [{"role": "user", "content": "ping"}]}).encode()
+        # reasoning off and a few tokens: with thinking on, one token can take a minute
+        data = json.dumps({"model": model or MODELS["deepseek"][0], "max_tokens": 8, "reasoning_effort": "none",
+                           "messages": [{"role": "user", "content": "Say OK"}]}).encode()
         req = urllib.request.Request(PROVIDERS["aimlapi"]["base_url"] + "/chat/completions", data=data,
                                      headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
     else:
         req = urllib.request.Request("https://api.anthropic.com/v1/models?limit=1",
                                      headers={"x-api-key": key, "anthropic-version": "2023-06-01"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             return "ok" if r.status == 200 else f"HTTP {r.status}"
     except urllib.error.HTTPError as e:
         msg = api_error(e)
         if e.code in (401, 403):
             return f"invalid: HTTP {e.code}" + (f": {msg}" if msg else "")
         return f"HTTP {e.code}" + (f": {msg}" if msg else "")
+    except TimeoutError:
+        return f"timeout (no answer within {timeout:g} s)"
     except (urllib.error.URLError, OSError) as e:
+        if isinstance(getattr(e, "reason", None), TimeoutError):
+            return f"timeout (no answer within {timeout:g} s)"
         return f"not reachable ({e})"
 
 
@@ -689,7 +710,7 @@ def store_api_key(key: str, provider: str = "anthropic") -> None:
         os.chmod(path, 0o600)
 
 
-def api_setup(new_key: bool = False, provider: str = "anthropic") -> int:
+def api_setup(new_key: bool = False, provider: str = "anthropic", activate: bool = False) -> int:
     """API mode: the provider's API key (asked once, hidden), its "<provider> - <model> - <effort>"
     profiles with it, and one small test request from ARTEX. Anthropic: "Anthropic API - Opus 5.5 -
     high"; AI/ML API: "AI/ML API - DeepSeek V4.1 Flash 1214 - high". That profile becomes active
@@ -717,8 +738,10 @@ def api_setup(new_key: bool = False, provider: str = "anthropic") -> int:
             note = f"{len(key)} characters" + (f", cleaned from {len(raw.strip())} pasted" if len(raw.strip()) != len(key) else "")
             say(f"checking the key ({note}) ...")
             if provider == "aimlapi":
-                allowed, res = probe_aimlapi(key)
+                allowed, res = probe_aimlapi(key, say)
                 res = res or "ok"
+                if allowed:
+                    store_allowed(allowed)
             else:
                 res = check_api_key(key, provider)
             if res == "ok":
@@ -740,8 +763,9 @@ def api_setup(new_key: bool = False, provider: str = "anthropic") -> int:
     allowed = None
     if provider == "aimlapi":
         allowed = aimlapi_allowed()
-        if new_key or allowed is None:
-            allowed, res = probe_aimlapi(key)
+        if allowed is None:
+            say(f"checking which {label} models this key may use ...")
+            allowed, res = probe_aimlapi(key, say)
             if not allowed:
                 say(f"{label}: no model usable with this key ({res}); allow one at {prov['where']}")
                 return 1
@@ -770,7 +794,10 @@ def api_setup(new_key: bool = False, provider: str = "anthropic") -> int:
     main = next(p for p in profiles if p.get("name") == profile_name(first, "high"))
     active = next((p for p in profiles if p.get("is_default")), None)
     labels = tuple(p["label"] for p in PROVIDERS.values())
-    if not active or not str(active.get("name", "")).startswith(labels):
+    # activate: this provider was asked for by name ("ARTEX per DeepSeek" / "ARTEX per API"), so
+    # its main profile becomes the one tasks without an own profile use.
+    mine_active = active and str(active.get("name", "")).startswith(label + " - ")
+    if not active or not str(active.get("name", "")).startswith(labels) or (activate and not mine_active):
         api(c, "POST", "/api/llm/profiles/active", {"id": int(main["id"])})
         say(f"active ARTEX profile: {main['name']}")
     else:
@@ -1285,7 +1312,7 @@ def main() -> int:
     if a.api_setup:
         try:
             if a.provider != "auto":
-                return api_setup(a.new_api_key, a.provider)
+                return api_setup(a.new_api_key, a.provider, activate=True)
             provs = [] if a.new_api_key else [p for p in PROVIDERS if read_api_key(p)]
             return max(api_setup(a.new_api_key, p) for p in (provs or ["anthropic"]))
         except Exception as e:  # noqa: BLE001
