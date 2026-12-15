@@ -564,9 +564,39 @@ def ensure_profile(c, model: str, effort: str, profiles: list | None = None) -> 
     return str(r["id"])
 
 
+def clean_api_key(raw: str) -> str:
+    """The key as pasted, without what terminals add around it: bracketed-paste markers
+    (ESC[200~ ... ESC[201~, also without the ESC), other control characters, spaces, line
+    breaks, quotes and a leading "Bearer "."""
+    k = raw
+    for m in ("\x1b[200~", "\x1b[201~", "[200~", "[201~", "^[[200~", "^[[201~"):
+        k = k.replace(m, "")
+    k = "".join(ch for ch in k if ch.isprintable() and not ch.isspace())
+    k = k.strip("'\"`")
+    if k.lower().startswith("bearer"):
+        k = k[6:]
+    return k
+
+
+def api_error(e: urllib.error.HTTPError) -> str:
+    """The provider's own error message from an HTTP error response (never contains the key)."""
+    try:
+        body = e.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+    try:
+        j = json.loads(body)
+    except ValueError:
+        return body.strip()[:300]
+    err = j.get("error") if isinstance(j, dict) else None
+    msg = (err.get("message") if isinstance(err, dict) else err) or (j.get("message") if isinstance(j, dict) else "")
+    return str(msg or body)[:300]
+
+
 def check_api_key(key: str, provider: str = "anthropic") -> str:
-    """'ok', 'invalid' or a network problem. Anthropic: a model list call. AI/ML API: a one-token
-    chat completion with DeepSeek Flash (a fraction of a cent), as its model list needs no key."""
+    """'ok', 'invalid: <provider's message>' or another problem. Anthropic: a model list call.
+    AI/ML API: a one-token chat completion with DeepSeek Flash (a fraction of a cent), as its
+    model list needs no key."""
     if provider == "aimlapi":
         data = json.dumps({"model": MODELS["deepseek"][0], "max_tokens": 1,
                            "messages": [{"role": "user", "content": "ping"}]}).encode()
@@ -579,7 +609,10 @@ def check_api_key(key: str, provider: str = "anthropic") -> str:
         with urllib.request.urlopen(req, timeout=30) as r:
             return "ok" if r.status == 200 else f"HTTP {r.status}"
     except urllib.error.HTTPError as e:
-        return "invalid" if e.code in (401, 403) else f"HTTP {e.code}"
+        msg = api_error(e)
+        if e.code in (401, 403):
+            return f"invalid: HTTP {e.code}" + (f": {msg}" if msg else "")
+        return f"HTTP {e.code}" + (f": {msg}" if msg else "")
     except (urllib.error.URLError, OSError) as e:
         return f"not reachable ({e})"
 
@@ -616,16 +649,23 @@ def api_setup(new_key: bool = False, provider: str = "anthropic") -> int:
             say(f"no {label} key in {key_file}: start this once in a terminal to enter it")
             return 1
         print(f"{label} key for ARTEX ({prov['where']}).")
-        print("Hidden input. Stored only on this computer and in ARTEX.")
+        print("Hidden input (nothing shows while you paste or type), then Enter.")
+        print("Stored only on this computer and in ARTEX.")
         for _ in range(3):
-            key = getpass.getpass("API key: ").strip()
+            raw = getpass.getpass("API key: ")
+            key = clean_api_key(raw)
             if not key:
+                say("empty input; paste the key and press Enter")
                 continue
+            note = f"{len(key)} characters" + (f", cleaned from {len(raw.strip())} pasted" if len(raw.strip()) != len(key) else "")
+            say(f"checking the key ({note}) ...")
             res = check_api_key(key, provider)
             if res == "ok":
                 break
-            if res == "invalid":
-                say(f"{label} refused this key (401/403: wrong key, or no credit left); try again")
+            if res.startswith("invalid"):
+                say(f"{label} refused this key: {res[len('invalid: '):]}")
+                say("check that you copied the whole key from " + prov["where"] + " (401 = wrong or "
+                    "deleted key; 403 = key without access, e.g. no credit yet); try again")
                 key = ""
                 continue
             say(f"could not check the key ({res}); storing it anyway")
