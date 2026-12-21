@@ -15,6 +15,8 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
 os.environ.setdefault("RE_ENV_HOME", tempfile.mkdtemp(prefix="kz-gui-"))
+# the x86_64 image unless a test says otherwise (the Mac CI runner and Apple Silicon are ARM)
+os.environ["RE_GUI_ARCH"] = "amd64"
 sys.path.insert(0, str(REPO))
 
 import re_gui  # noqa: E402
@@ -358,6 +360,51 @@ class RegistryTest(unittest.TestCase):
              mock.patch.object(re_gui, "_gh_login", return_value=False):
             self.assertFalse(re_gui.pull(log=lines.append))
         self.assertTrue(any("read:packages" in x for x in lines), lines)
+
+
+class ArchTest(unittest.TestCase):
+    """The image is built, fetched and run for the Docker engine's CPU: on Apple Silicon an
+    arm64 image runs natively (an amd64 one only under emulation)."""
+
+    def test_docker_engine_decides(self):
+        for machine, want in (("aarch64", "arm64"), ("x86_64", "amd64"), ("arm64", "arm64")):
+            with mock.patch.dict(os.environ, {"RE_GUI_ARCH": ""}), mock.patch.object(re_gui, "_ARCH", ""), \
+                 mock.patch.object(re_gui, "_run", return_value=subprocess.CompletedProcess([], 0, machine + "\n", "")):
+                self.assertEqual(re_gui.arch(), want, machine)
+
+    def test_arm64_tag_platform_and_run_line(self):
+        with mock.patch.dict(os.environ, {"RE_GUI_ARCH": "arm64"}), \
+             mock.patch.object(re_gui, "context_hash", return_value="h"):
+            self.assertEqual(re_gui.wanted(), "h-arm64")
+            self.assertIn("--platform linux/arm64", " ".join(re_gui.run_args(win=False, home="/Users/rudi", uid="501:20")))
+        with mock.patch.object(re_gui, "context_hash", return_value="h"):
+            self.assertEqual(re_gui.wanted(), "h")   # amd64 keeps the tags it always had
+
+    def test_amd64_image_on_arm_counts_as_outdated(self):
+        with mock.patch.dict(os.environ, {"RE_GUI_ARCH": "arm64"}), \
+             mock.patch.object(re_gui, "state", return_value="running"), \
+             mock.patch.object(re_gui, "context_hash", return_value="h"), \
+             mock.patch.object(re_gui, "image_hash", return_value="h"), \
+             mock.patch.object(re_gui, "container_hash", return_value="h"), \
+             mock.patch.object(re_gui, "_port_open", return_value=True):
+            self.assertTrue(re_gui.status()["outdated"])
+
+    def test_release_assets_per_cpu(self):
+        import re as _re
+        names = {"WerWolv/ImHex": ["imhex-1.38.1-Ubuntu-24.04-x86_64.deb", "imhex-1.38.1-x86_64.AppImage",
+                                   "imhex-1.38.1-arm64.AppImage", "imhex-1.38.1-macOS-arm64.dmg"],
+                 "horsicq/DIE-engine": ["die_4.0.0_noble_amd64.deb", "Detect_It_Easy-4.0.0-x86_64.AppImage",
+                                        "die_4.0.0_noble_arm64.deb", "die_4.0.0_mac_arm64_qt6.dmg"]}
+
+        def pick(repo, rx):
+            for alt in rx.split(" || "):
+                hit = next((n for n in names[repo] if _re.search(alt, n)), None)
+                if hit:
+                    return hit
+        got = {a: {k: pick(repo, rx) for k, (repo, _t, rx) in v.items()} for a, v in re_gui.ASSETS.items()}
+        self.assertEqual(got["arm64"], {"IMHEX_URL": "imhex-1.38.1-arm64.AppImage", "DIE_URL": "die_4.0.0_noble_arm64.deb"})
+        self.assertEqual(got["amd64"]["IMHEX_URL"], "imhex-1.38.1-Ubuntu-24.04-x86_64.deb")
+        self.assertNotIn("arm64", got["amd64"]["DIE_URL"])
 
 
 class OldContainerTest(unittest.TestCase):
