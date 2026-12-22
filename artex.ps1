@@ -19,7 +19,7 @@
     launcher task is stopped and removed, and ARTEX's own agents call the Anthropic API with
     an LLM profile. The first time it asks for the API key (hidden input, re_start.py
     --api-setup), stores it in $Root\artex-claude\anthropic-api-key (readable by you only)
-    and puts it on the "Anthropic API - <model> - <effort>" profiles ("... Opus 5.5 - high"
+    and puts it on the "Anthropic API - <model> - <effort>" profiles ("... Opus 5.6 - high"
     becomes active). -NewApiKey asks again. Back to Claude Code: -Engine claude. The Claude
     subscription is never used as an API key.
     -AimlApi: the same API mode, with AI/ML API (aimlapi.com, OpenAI-compatible) as the
