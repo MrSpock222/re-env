@@ -219,7 +219,7 @@ window (Windows) and the re-tools log window.
   non-destructive testing) or `auto` (starts passive, turns active testing on where needed), extra hosts for the scope (`--scope`), model and effort. The
   task's ARTEX scope is the URL's host plus those; ARTEX's egress proxy blocks every other
   host. Meta/Instagram hosts are refused.
-- Model and effort are ARTEX LLM profiles ("Claude Code - Opus 5.5 - high", ...; RE Start
+- Model and effort are ARTEX LLM profiles ("Claude Code - Opus 5.6 - high", ...; RE Start
   creates a standard set, `--profiles` only that). The artex-claude launcher runs a task's
   agents with the model and effort of the task's profile, so in the ARTEX console you pick
   them in the task's LLM settings; there the mode goes into the task description.

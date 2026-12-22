@@ -53,7 +53,7 @@
     ['agents', 'Agenten'], ['protokoll', 'RE-Protokoll'], ['jobs', 'Analysen'], ['launcher', 'Launcher'], ['follow', 'Ghidra'],
   ];
   const MAX_LINES = 3000;
-  const DEFAULT_MODELS = [{ key: 'opus', label: 'Opus 5.5' }, { key: 'sonnet', label: 'Sonnet 5.5' }, { key: 'mythos', label: 'Mythos 5.2' }, { key: 'haiku', label: 'Haiku 5.5' }];
+  const DEFAULT_MODELS = [{ key: 'opus', label: 'Opus 5.6' }, { key: 'sonnet', label: 'Sonnet 5.5' }, { key: 'mythos', label: 'Mythos 5.2' }, { key: 'haiku', label: 'Haiku 5.5' }];
 
   const S = {
     hello: null, platform: 'macos', settings: {}, bridgeUp: false,
