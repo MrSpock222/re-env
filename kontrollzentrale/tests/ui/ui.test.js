@@ -221,7 +221,7 @@ test('new analysis: file, folder, links, authorization and blocked hosts', async
   await page.click('#btnPickFiles');
   await page.waitForSelector('.target .tmeta:has-text("sha256")');
   assert.ok(await page.isEnabled('#btnStart'));
-  assert.match(await page.textContent('#summary'), /statisch.*Opus 5\.5/);
+  assert.match(await page.textContent('#summary'), /statisch.*Opus 5\.6/);
   await page.waitForSelector('#fsHistory:not([hidden])');
   assert.match(await page.textContent('#historyList'), /#5/);
   await page.click('#segMode button:has-text("Auto")');
