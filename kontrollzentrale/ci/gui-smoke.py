@@ -51,7 +51,7 @@ import re_gui  # noqa: E402
 
 MCP = f"http://127.0.0.1:{re_gui.MCP_PORT}/mcp"
 SAMPLE = HOME / "samples" / "sample-ls"
-shutil.copy2("/bin/ls", SAMPLE)
+shutil.copy("/bin/ls", SAMPLE)   # not copy2: macOS system flags on /bin/ls may not be copied
 
 
 def step(msg: str) -> None:

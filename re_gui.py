@@ -40,6 +40,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import posixpath
 import re
 import shutil
@@ -55,7 +56,8 @@ ROOT = Path(os.environ.get("RE_ENV_HOME", Path.home() / "re-env"))
 WIN = sys.platform == "win32"
 NAME = os.environ.get("RE_GUI_NAME", "re-env-gui")   # tests run their own next to yours
 IMAGE = "re-env-gui:latest"
-# finished images, built by the server (CI job "Tool container") and tagged with context_hash()
+# finished images, built by the server (CI job "Tool container") and tagged with wanted()
+# (context_hash(), "-arm64" for the ARM image)
 REGISTRY = os.environ.get("RE_GUI_REGISTRY", "ghcr.io/mrspock222/re-env-gui")
 SOURCE_REPO = "https://github.com/MrSpock222/re-env"
 HOME_VOLUME = NAME + "-home"             # tool settings (Ghidra, ImHex) survive restarts
@@ -68,12 +70,53 @@ SHARE = ROOT / "gui-share"               # copies of files from outside the moun
 TOOLS = ("ghidra", "imhex", "die")
 CONTEXT_FILES = ["Dockerfile", "install_pkg.sh", "entry.sh", "ctl.py", "openbox-rc.xml",
                  "kz.html", "patch_pyghidra_paths.py"]
-# release assets, alternatives in order (see gui-container/fetch_release.py)
+# release assets per CPU, alternatives in order (see gui-container/fetch_release.py)
 ASSETS = {
-    "IMHEX_URL": ("WerWolv/ImHex", "latest", r"Ubuntu-24\.04-x86_64\.deb$ || x86_64\.AppImage$"),
-    "DIE_URL": ("horsicq/DIE-engine", "latest",
-                r"[Uu]buntu[_-]24\.04.*amd64\.deb$ || [Dd]ebian[_-]12.*amd64\.deb$ || x86_64\.AppImage$"),
+    "amd64": {
+        "IMHEX_URL": ("WerWolv/ImHex", "latest", r"Ubuntu-24\.04-x86_64\.deb$ || x86_64\.AppImage$"),
+        "DIE_URL": ("horsicq/DIE-engine", "latest",
+                    r"[Uu]buntu[_-]24\.04.*amd64\.deb$ || [Dd]ebian[_-]12.*amd64\.deb$ || x86_64\.AppImage$"),
+    },
+    # Apple Silicon (and ARM Linux): native, no emulation. ImHex has no arm64 .deb, its AppImage
+    # is unpacked like the x86_64 one; DIE has an Ubuntu 24.04 (noble) arm64 package.
+    "arm64": {
+        "IMHEX_URL": ("WerWolv/ImHex", "latest",
+                      r"Ubuntu-24\.04-(aarch64|arm64)\.deb$ || (aarch64|arm64)\.AppImage$"),
+        "DIE_URL": ("horsicq/DIE-engine", "latest",
+                    r"noble_arm64\.deb$ || [Uu]buntu[_-]24\.04.*arm64\.deb$ || (aarch64|arm64)\.AppImage$"),
+    },
 }
+
+
+_ARCH = ""
+
+
+def arch() -> str:
+    """CPU of the Docker engine: "arm64" (Apple Silicon, ARM Linux) or "amd64". The image is
+    built for it, so Docker Desktop on a Mac runs it natively instead of emulating x86_64.
+    RE_GUI_ARCH overrides (tests, or a deliberate amd64 image on ARM)."""
+    global _ARCH
+    if os.environ.get("RE_GUI_ARCH"):
+        return "arm64" if os.environ["RE_GUI_ARCH"] in ("arm64", "aarch64") else "amd64"
+    if not _ARCH:
+        m = ""
+        try:
+            m = _run(["docker", "info", "--format", "{{.Architecture}}"], timeout=20).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
+        m = (m or platform.machine()).lower()
+        _ARCH = "arm64" if m in ("arm64", "aarch64") else "amd64"
+    return _ARCH
+
+
+def docker_platform() -> str:
+    return "linux/" + arch()
+
+
+def wanted() -> str:
+    """re-env.hash label (and ghcr.io tag) the image needs: the source hash, plus "-arm64" for
+    the ARM image, so an image of the other CPU counts as outdated and is replaced."""
+    return context_hash() + ("-arm64" if arch() == "arm64" else "")
 
 
 def _say(msg: str) -> None:
@@ -142,7 +185,8 @@ def build_args(log=print) -> dict:
     out = {}
     _tag, name, out["GHIDRA_URL"] = fr.find_asset("NationalSecurityAgency/ghidra", _dockerfile_arg("GHIDRA_TAG"), r"_PUBLIC_.*\.zip$")
     log(f"Ghidra: {name}")
-    for key, (repo, tag, rx) in ASSETS.items():
+    out["ARCH"] = arch()
+    for key, (repo, tag, rx) in ASSETS[arch()].items():
         tag, name, out[key] = fr.find_asset(repo, tag, rx)
         log(f"{repo.split('/')[1]} {tag}: {name}")
     return out
@@ -150,7 +194,7 @@ def build_args(log=print) -> dict:
 
 def build(pull: bool = False, log=print) -> str:
     """docker build in a small temporary context (only the files the image needs)."""
-    want = context_hash()
+    want = wanted()
     urls = build_args(log)
     with tempfile.TemporaryDirectory(prefix="re-gui-") as tmp:
         t = Path(tmp)
@@ -159,14 +203,14 @@ def build(pull: bool = False, log=print) -> str:
             shutil.copy2(src / n, t / n)
         shutil.copy2(_patch_gui(), t / "patch_pyghidra_gui.py")
         (t / "requirements-gui.txt").write_text(_requirements(), encoding="utf-8")
-        args = ["docker", "build", "--platform", "linux/amd64", "-t", IMAGE, "--label", f"re-env.hash={want}",
+        args = ["docker", "build", "--platform", docker_platform(), "-t", IMAGE, "--label", f"re-env.hash={want}",
                 "--label", f"org.opencontainers.image.source={SOURCE_REPO}"]
         for k, v in urls.items():
             args += ["--build-arg", f"{k}={v}"]
         if pull:
             args.append("--pull")
         args.append(str(t))
-        log("$ docker build -t " + IMAGE + " (Ghidra, ImHex, DIE)")
+        log("$ docker build --platform " + docker_platform() + " -t " + IMAGE + " (Ghidra, ImHex, DIE)")
         p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                              encoding="utf-8", errors="replace",
                              **({"creationflags": subprocess.CREATE_NO_WINDOW} if WIN else {}))
@@ -200,12 +244,12 @@ def _gh_login(log=print) -> bool:
 def pull(log=print) -> bool:
     """Fetch the image the server built for exactly these files. False: not there (yet), or
     no access; then start() builds here."""
-    want = context_hash()
+    want = wanted()
     ref = f"{REGISTRY}:{want}"
     log("Lade das fertige Image vom Server (GitHub, rund 2 GB)")
     log(f"$ docker pull {ref}")
     for attempt in (1, 2):
-        p = subprocess.Popen(["docker", "pull", "--platform", "linux/amd64", ref], stdout=subprocess.PIPE,
+        p = subprocess.Popen(["docker", "pull", "--platform", docker_platform(), ref], stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                              **({"creationflags": subprocess.CREATE_NO_WINDOW} if WIN else {}))
         out = []
@@ -233,10 +277,10 @@ def pull(log=print) -> bool:
 
 def push(log=print) -> str:
     """CI: upload the image built for these files (docker login to ghcr.io done before)."""
-    want = context_hash()
+    want = wanted()
     if image_hash() != want:
         raise RuntimeError("re-env-gui ist nicht für diese Dateien gebaut: erst build")
-    for tag in (want, "latest"):
+    for tag in (want, "latest" if arch() == "amd64" else "latest-" + arch()):
         ref = f"{REGISTRY}:{tag}"
         for cmd in (["docker", "tag", IMAGE, ref], ["docker", "push", ref]):
             r = _run(cmd, timeout=1800)
@@ -295,7 +339,7 @@ def mounts(win: bool = WIN, home: str | None = None, drives: list[str] | None = 
 
 def run_args(win: bool = WIN, home: str | None = None, drives: list[str] | None = None,
              uid: str | None = None) -> list[str]:
-    args = ["docker", "run", "-d", "--name", NAME, "--platform", "linux/amd64", "--restart", "unless-stopped",
+    args = ["docker", "run", "-d", "--name", NAME, "--platform", docker_platform(), "--restart", "unless-stopped",
             "--shm-size", "512m", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "-p", f"127.0.0.1:{VNC_PORT}:6080", "-p", f"127.0.0.1:{MCP_PORT}:8765",
             "-e", f"GHIDRA_LIVE={live_project_container()}"]
@@ -348,13 +392,13 @@ def status() -> dict:
     st = state()
     return {"state": st, "running": st == "running" and _port_open(VNC_PORT), "url": URL,
             "mcp": _port_open(MCP_PORT), "image": bool(image_hash()),
-            "outdated": image_hash() not in ("", context_hash())
-            or (st == "running" and container_hash() not in ("", context_hash()))}
+            "outdated": image_hash() not in ("", wanted())
+            or (st == "running" and container_hash() not in ("", wanted()))}
 
 
 def start(log=print) -> str:
     st = state()
-    if st == "running" and container_hash() == context_hash():
+    if st == "running" and container_hash() == wanted():
         MARK.write_text(json.dumps({"url": URL, "t": time.time()}), encoding="utf-8")
         return "läuft schon"
     if st != "missing":   # stopped, or running an older image
@@ -362,7 +406,7 @@ def start(log=print) -> str:
         if r.returncode != 0 and state() != "missing":
             raise RuntimeError("Der alte Tool-Container lässt sich nicht beenden (" + (r.stderr or r.stdout).strip()[-200:]
                                + "). Docker Desktop neu starten, dann erneut versuchen.")
-    if image_hash() != context_hash():
+    if image_hash() != wanted():
         if os.environ.get("RE_GUI_NO_PULL") or not pull(log):
             log("Baue re-env-gui hier (einmalig 10 bis 20 Minuten)")
             build(log=log)
