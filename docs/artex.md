@@ -74,7 +74,7 @@ What the switch to API mode does:
   checks it against the API and stores it in `~/re-env/artex-claude/anthropic-api-key`
   (readable by you only, never in a repository). It puts the key on the LLM profiles
   "Anthropic API - <model> - <effort>" (same set as the Claude Code profiles), makes
-  "Anthropic API - Opus 5.5 - high" the active profile and lets ARTEX send one test request
+  "Anthropic API - Opus 5.6 - high" the active profile and lets ARTEX send one test request
 - RE Start and the Kontrollzentrale follow the mode: no launcher check ("ARTEX per API"), new
   tasks get the "Anthropic API" profiles, and the task text does not promise the host tools
   (re-tools, Ghidra Live), which only the launcher gives the agents. ARTEX's own tools (sandbox,
@@ -124,7 +124,7 @@ turns, which DeepSeek's thinking mode needs.
   connection attempts on timeouts/429/5xx, 2 on a broken or empty stream) and only then asks
   the backup; this also holds for a task with its own profile. Without a backup model the
   failover is off. "ARTEX per API" does the same for Anthropic (no backup, failover off), and
-  "ARTEX per Claude Code" makes "Claude Code - Opus 5.5 - high" the active profile again when
+  "ARTEX per Claude Code" makes "Claude Code - Opus 5.6 - high" the active profile again when
   a DeepSeek/Qwen profile was active (`re_start.py --claude-setup`), since the launcher runs a
   task without its own profile with the active profile's model
 - seeing the backup at work (Niklas' wish 2026-12-15): the Kontrollzentrale shows a block

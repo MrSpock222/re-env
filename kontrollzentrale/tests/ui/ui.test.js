@@ -69,6 +69,8 @@ test('models: every agent shows its model, the backup is marked and announced', 
   assert.match(rows.find((r) => r[0] === 'Planner')[2], /DeepSeek/);
   assert.match(await page.textContent('#statusbar .cell.backup'), /BACKUP aktiv: Qwen4 Uncensored \(Main, Worker\)/);
   assert.equal(await page.locator('.toast.warn').count(), 2);
+  // the list is redrawn 250 ms after the banner (scheduleNow in app.js)
+  await page.waitForFunction(() => /Backup springt ein/.test(document.querySelector('#nowList').textContent), null, { timeout: 5000 }).catch(() => {});
   assert.match(await page.textContent('#nowList'), /Backup springt ein: Worker arbeitet mit Qwen4/);
   const notes = await page.evaluate(() => window.__notes);
   assert.equal(notes.length, 2);
@@ -221,7 +223,7 @@ test('new analysis: file, folder, links, authorization and blocked hosts', async
   await page.click('#btnPickFiles');
   await page.waitForSelector('.target .tmeta:has-text("sha256")');
   assert.ok(await page.isEnabled('#btnStart'));
-  assert.match(await page.textContent('#summary'), /statisch.*Opus 5\.5/);
+  assert.match(await page.textContent('#summary'), /statisch.*Opus 5\.6/);
   await page.waitForSelector('#fsHistory:not([hidden])');
   assert.match(await page.textContent('#historyList'), /#5/);
   await page.click('#segMode button:has-text("Auto")');

@@ -63,7 +63,7 @@ analysis in ARTEX (artex-claude) and stays in the middle while it runs.
                                            stores it in ~/re-env/artex-claude/anthropic-api-key
                                            (readable by you only), puts it on the
                                            "Anthropic API - <model> - <effort>" profiles
-                                           and makes "Anthropic API - Opus 5.5 - high" active
+                                           and makes "Anthropic API - Opus 5.6 - high" active
   python re_start.py --api-setup --provider aimlapi [--new-api-key]
                                            the same for AI/ML API (artex.sh --aimlapi /
                                            artex.ps1 -AimlApi): key in ~/re-env/artex-claude/
@@ -93,7 +93,7 @@ every tool again (the launcher tells a run when a tool is still missing), and pr
 progress, new findings and the final result. Results travel between the agents through
 ARTEX itself (facts, findings, worker traces, the shared Ghidra project).
 
-Model and effort are ARTEX LLM profiles ("Claude Code - Opus 5.5 - high", ...): the task
+Model and effort are ARTEX LLM profiles ("Claude Code - Opus 5.6 - high", ...): the task
 gets the chosen profile, and the artex-claude launcher runs that task's agents with its
 model and effort. In the ARTEX console pick the same profiles under the task's LLM
 settings; write the mode (static/dynamic) into the task description there.
@@ -143,7 +143,7 @@ DEFAULT_GOAL = (
     "network endpoints, how it stores credentials/tokens/secrets, update and signing mechanism, exposed "
     "IPC/command surface, and record every security-relevant weakness as a finding with evidence.")
 MODELS = {  # choice -> (model id, label)
-    "opus": ("claude-opus-5-5", "Opus 5.5"),
+    "opus": ("claude-opus-5-6", "Opus 5.6"),
     "sonnet": ("claude-sonnet-5-5", "Sonnet 5.5"),
     "mythos": ("claude-mythos-5-2", "Mythos 5.2"),  # Niklas' choice instead of Fable (2026-12-09)
     "haiku": ("claude-haiku-5-5", "Haiku 5.5"),
@@ -722,7 +722,7 @@ def store_api_key(key: str, provider: str = "anthropic") -> None:
 
 def api_setup(new_key: bool = False, provider: str = "anthropic", activate: bool = False) -> int:
     """API mode: the provider's API key (asked once, hidden), its "<provider> - <model> - <effort>"
-    profiles with it, and one small test request from ARTEX. Anthropic: "Anthropic API - Opus 5.5 -
+    profiles with it, and one small test request from ARTEX. Anthropic: "Anthropic API - Opus 5.6 -
     high"; AI/ML API: "AI/ML API - DeepSeek V4.1 Flash 1214 - high". That profile becomes active
     when no API profile is active yet. The key goes only to ARTEX and to that provider."""
     import getpass  # noqa: PLC0415
@@ -875,7 +875,7 @@ def set_failover(c, provider: str, profiles: list, active: dict, allowed: list |
 def claude_setup(c) -> str:
     """Claude Code engine: the active ARTEX profile must name a Claude model, because the
     launcher runs a task without its own profile with the active profile's model. After
-    "ARTEX per DeepSeek" a DeepSeek/Qwen profile is active; "Claude Code - Opus 5.5 - high"
+    "ARTEX per DeepSeek" a DeepSeek/Qwen profile is active; "Claude Code - Opus 5.6 - high"
     takes its place, and ARTEX's failover (unused by this engine) is switched off."""
     profiles = (api(c, "GET", "/api/llm/profiles") or {}).get("profiles") or []
     active = next((p for p in profiles if p.get("is_default")), None)

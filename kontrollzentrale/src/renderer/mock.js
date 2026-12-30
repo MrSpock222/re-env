@@ -36,7 +36,7 @@
     { id: 'gui:3', name: 'ImHex - spool.exe', tool: 'imhex' },
   ].map((w) => ({ ...w, active: w.id === gui.active }));
 
-  const models = [{ key: 'opus', label: 'Opus 5.5' }, { key: 'sonnet', label: 'Sonnet 5.5' }, { key: 'mythos', label: 'Mythos 5.2' }, { key: 'haiku', label: 'Haiku 5.5' }];
+  const models = [{ key: 'opus', label: 'Opus 5.6' }, { key: 'sonnet', label: 'Sonnet 5.5' }, { key: 'mythos', label: 'Mythos 5.2' }, { key: 'haiku', label: 'Haiku 5.5' }];
   const tasks = busy ? [
     { id: '6', name: 'spool-0.2.3-beta.1_x64-setup.exe static analysis', status: 'running', goals_met: 3, goals_total: 7, findings: { critical: 0, high: 0, medium: 1, low: 3, info: 2 }, created: now / 1000 - 1500 },
     { id: '5', name: 'spool-0.2.2_x64-setup.exe static analysis', status: 'completed', goals_met: 7, goals_total: 7, findings: { low: 3, info: 4 }, created: now / 1000 - 86400 },
@@ -65,9 +65,9 @@
     ...(platform === 'windows' ? [{ key: 'workspace', name: 'Sandbox', ok: up, detail: up ? 'offline' : 'geschlossen' }] : []),
   ];
   const runs = busy ? [
-    { id: 'r7c2e1a90b', role: 'worker', task: '6', slot: 'claude-3', model: 'claude-opus-5-5', effort: 'high', started: now - 260000, state: 'running', last: now, tools: 23, lastAction: 'ghidra-live.decompile_function  binary_name=spool.exe name=check_beta_token' },
-    { id: 'r1f9d33c41', role: 'worker', task: '6', slot: 'claude-2', model: 'claude-opus-5-5', effort: 'high', started: now - 410000, state: 'running', last: now - 4000, tools: 31, lastAction: 're-tools.hexdump  path=spool.exe offset=1863680' },
-    { id: 'r0a44be712', role: 'planner', task: '6', slot: 'claude-1', model: 'claude-opus-5-5', effort: 'high', started: now - 1400000, state: 'running', last: now - 20000, tools: 12, lastAction: 'Goal 4 (update and signing) is covered; dispatching worker for IPC surface.' },
+    { id: 'r7c2e1a90b', role: 'worker', task: '6', slot: 'claude-3', model: 'claude-opus-5-6', effort: 'high', started: now - 260000, state: 'running', last: now, tools: 23, lastAction: 'ghidra-live.decompile_function  binary_name=spool.exe name=check_beta_token' },
+    { id: 'r1f9d33c41', role: 'worker', task: '6', slot: 'claude-2', model: 'claude-opus-5-6', effort: 'high', started: now - 410000, state: 'running', last: now - 4000, tools: 31, lastAction: 're-tools.hexdump  path=spool.exe offset=1863680' },
+    { id: 'r0a44be712', role: 'planner', task: '6', slot: 'claude-1', model: 'claude-opus-5-6', effort: 'high', started: now - 1400000, state: 'running', last: now - 20000, tools: 12, lastAction: 'Goal 4 (update and signing) is covered; dispatching worker for IPC surface.' },
     { id: 'r55d01f0e2', role: 'worker', task: '6', slot: 'claude-4', state: 'done', last: now - 500000, ended: now - 500000, tools: 18, lastAction: '' },
   ] : [];
 
@@ -88,9 +88,9 @@
     `${t0(12)}  # WebView2 startet mit --remote-debugging-port=9222 auch im Release-Build (Finding medium).`,
   ] : [];
   const launcher = busy ? [
-    `2026-12-09 ${t0(1400)},112 [r0a44be712] planner task=6 intent=None -> Claude Code (claude-1, model claude-opus-5-5, effort high, profile 'Claude Code - Opus 5.5 - high')`,
-    `2026-12-09 ${t0(410)},507 [r1f9d33c41] worker task=6 intent=14 -> Claude Code (claude-2, model claude-opus-5-5, effort high)`,
-    `2026-12-09 ${t0(260)},993 [r7c2e1a90b] worker task=6 intent=15 -> Claude Code (claude-3, model claude-opus-5-5, effort high)`,
+    `2026-12-09 ${t0(1400)},112 [r0a44be712] planner task=6 intent=None -> Claude Code (claude-1, model claude-opus-5-6, effort high, profile 'Claude Code - Opus 5.6 - high')`,
+    `2026-12-09 ${t0(410)},507 [r1f9d33c41] worker task=6 intent=14 -> Claude Code (claude-2, model claude-opus-5-6, effort high)`,
+    `2026-12-09 ${t0(260)},993 [r7c2e1a90b] worker task=6 intent=15 -> Claude Code (claude-3, model claude-opus-5-6, effort high)`,
     `2026-12-09 ${t0(220)},001 approved automatically: update.spool.app (named in program, GET, 443)`,
   ] : [];
   const agentLines = busy ? [

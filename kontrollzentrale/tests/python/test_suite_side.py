@@ -50,12 +50,12 @@ class ReStartTest(unittest.TestCase):
         promised to ARTEX's own agents."""
         rs.ENGINE_FILE.parent.mkdir(parents=True, exist_ok=True)
         self.assertEqual(rs.engine(), "claude")
-        self.assertEqual(rs.profile_name("opus", "high"), "Claude Code - Opus 5.5 - high")
+        self.assertEqual(rs.profile_name("opus", "high"), "Claude Code - Opus 5.6 - high")
         rs.ENGINE_FILE.write_text("api\n", encoding="utf-8")
         try:
             self.assertTrue(rs.api_mode())
             self.assertTrue(rs.ensure_launcher().startswith("not needed"))
-            self.assertEqual(rs.profile_name("opus", "high"), "Anthropic API - Opus 5.5 - high")
+            self.assertEqual(rs.profile_name("opus", "high"), "Anthropic API - Opus 5.6 - high")
             with self.assertRaises(RuntimeError):   # no key stored yet
                 rs.ensure_profile(FakeClient(), "opus", "high", profiles=[])
             rs.store_api_key("sk-ant-test")
@@ -82,7 +82,7 @@ class ReStartTest(unittest.TestCase):
         pool = {"enabled": True, "chain": [
             {"name": "DS", "model": ds, "active": True, "excluded": False, "state": "ok", "cooldown_secs": 0},
             {"name": "QW", "model": qw, "active": False, "excluded": False, "state": "ok"},
-            {"name": "Opus", "model": "claude-opus-5-5", "active": False, "excluded": True}]}
+            {"name": "Opus", "model": "claude-opus-5-6", "active": False, "excluded": True}]}
         now = 1_000_000
         row = lambda a, m, ago: {"agent": a, "model": m, "profile": "", "status": "ok", "t": now - ago}
         calm = rs.llm_state(pool, [row("worker", ds, 5), row("main", ds, 30), row("btw", ds, 50)], now)
@@ -143,10 +143,10 @@ class ReStartTest(unittest.TestCase):
         rs.ENGINE_FILE.parent.mkdir(parents=True, exist_ok=True)
         rs.ENGINE_FILE.write_text("api\n", encoding="utf-8")
         try:
-            names = ["Claude Code - Opus 5.5 - high", "Anthropic API - Opus 5.5 - high",
+            names = ["Claude Code - Opus 5.6 - high", "Anthropic API - Opus 5.6 - high",
                      rs.profile_name("deepseek-uncensored", "high"), rs.profile_name("deepseek-uncensored", "max"),
                      rs.profile_name("qwen4-uncensored", "high")]
-            models = ["claude-opus-5-5", "claude-opus-5-5", rs.MODELS["deepseek-uncensored"][0],
+            models = ["claude-opus-5-6", "claude-opus-5-6", rs.MODELS["deepseek-uncensored"][0],
                       rs.MODELS["deepseek-uncensored"][0], rs.MODELS["qwen4-uncensored"][0]]
             profiles = [{"id": i + 1, "name": n, "model": m, "priority": 0, "pool_exclude": False,
                          "is_default": i == 2, "api_key_hint": "x"} for i, (n, m) in enumerate(zip(names, models))]
@@ -169,7 +169,7 @@ class ReStartTest(unittest.TestCase):
             rs.ENGINE_FILE.write_text("claude\n", encoding="utf-8")
             for p in c.profiles:
                 p["is_default"] = p["id"] == 3
-            self.assertIn("Claude Code - Opus 5.5 - high", rs.claude_setup(c))
+            self.assertIn("Claude Code - Opus 5.6 - high", rs.claude_setup(c))
             self.assertEqual([p["name"] for p in c.profiles if p["is_default"]], [names[0]])
             self.assertTrue(rs.claude_setup(c).startswith("active profile Claude Code"))
         finally:
@@ -239,7 +239,7 @@ class ReStartTest(unittest.TestCase):
             rs.store_api_key("sk-ant-test")
             self.assertIn("opus", rs.available_models())
             self.assertEqual(rs.default_model(), "opus")
-            self.assertEqual(rs.profile_name("opus", "high"), "Anthropic API - Opus 5.5 - high")
+            self.assertEqual(rs.profile_name("opus", "high"), "Anthropic API - Opus 5.6 - high")
         finally:
             rs.ENGINE_FILE.unlink()
             rs.API_KEY_FILE.unlink(missing_ok=True)
